@@ -9,7 +9,6 @@ readme = "README.md"
 repository = "https://github.com/riseno/laravel-mailbox"
 keywords = ["laravel", "email", "inbound", "webhook", "mailbox"]
 categories = ["web-programming", "email"]
-publish = false
 # Git already leaves these out. This keeps them out when packaging outside git too.
 exclude = [".env", "*.sqlite*"]
 
