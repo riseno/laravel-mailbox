@@ -1,0 +1,313 @@
+use std::borrow::Cow;
+
+use mail_parser::{AddressList, HeaderForm, MessageParser};
+use serde::{Deserialize, Serialize};
+
+/// An email address, with the display name the message gave it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Address {
+    pub name: Option<String>,
+    pub email: String,
+}
+
+impl Address {
+    /// Parses a header's address list, such as `Ada Lovelace <ada@example.com>, bob@example.com`.
+    pub fn parse_list(header: &str) -> Vec<Self> {
+        let raw = format!(" {header}\r\n");
+        let parsed = HeaderForm::Addresses.parse(raw.as_bytes());
+        addresses(parsed.value().as_address())
+    }
+}
+
+/// A file attached to the email, or an inline part such as an image the HTML shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    /// The file name the sender gave it.
+    pub name: Option<String>,
+    pub content_type: String,
+    /// The `Content-ID` that the HTML refers to as `cid:..`, without its angle brackets.
+    pub content_id: Option<String>,
+    #[serde(with = "base64_bytes")]
+    pub content: Vec<u8>,
+}
+
+/// An email received from a provider, parsed the same way whichever provider sent it.
+///
+/// [`from_mime`](Self::from_mime) parses a raw message, which most providers can send. A
+/// provider that sends only the parts it parsed fills in the same fields, and leaves `raw` empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InboundEmail {
+    /// The `Message-ID` header, without its angle brackets.
+    pub message_id: Option<String>,
+    /// The first ID in the `In-Reply-To` header, without its angle brackets.
+    pub in_reply_to: Option<String>,
+    pub from: Option<Address>,
+    pub to: Vec<Address>,
+    pub cc: Vec<Address>,
+    /// The envelope's recipients, which the provider reports, such as a `Bcc` address that the
+    /// headers leave out.
+    pub recipients: Vec<String>,
+    pub subject: Option<String>,
+    /// The plain text body.
+    pub text: Option<String>,
+    /// The HTML body.
+    pub html: Option<String>,
+    /// Every header, in the message's order, unfolded.
+    pub headers: Vec<(String, String)>,
+    pub attachments: Vec<Attachment>,
+    /// The message as the provider received it, when the provider sends it.
+    #[serde(with = "base64_bytes::option")]
+    pub raw: Option<Vec<u8>>,
+}
+
+impl InboundEmail {
+    /// Parses a raw MIME message. Returns `None` for bytes that aren't one.
+    pub fn from_mime(raw: impl Into<Vec<u8>>) -> Option<Self> {
+        let raw = raw.into();
+        let mut email = Self::parse(&raw)?;
+        email.raw = Some(raw);
+
+        Some(email)
+    }
+
+    /// The headers and addresses of a header block, such as the one a provider that parses the
+    /// message sends next to the bodies.
+    pub(crate) fn from_headers(block: &str) -> Self {
+        let mut email = Self::parse(format!("{block}\r\n\r\n").as_bytes()).unwrap_or_default();
+        email.text = None;
+
+        email
+    }
+
+    fn parse(raw: &[u8]) -> Option<Self> {
+        let message = MessageParser::new().parse(raw)?;
+        // mail-parser converts HTML to text, and text to HTML, for a message that lacks one.
+        let text = message
+            .text_body()
+            .find(|part| !part.is_content_type("text", "html"))
+            .and_then(|part| part.text());
+        let html = message
+            .html_body()
+            .find(|part| part.is_content_type("text", "html"))
+            .and_then(|part| part.text());
+
+        Some(Self {
+            message_id: message.message_id().map(Into::into),
+            in_reply_to: message
+                .in_reply_to()
+                .and_then(|ids| ids.first().map(Into::into)),
+            from: addresses(message.from()).into_iter().next(),
+            to: addresses(message.to()),
+            cc: addresses(message.cc()),
+            recipients: Vec::new(),
+            subject: message.subject().map(Into::into),
+            text: text.map(Cow::into_owned),
+            html: html.map(Cow::into_owned),
+            headers: message
+                .headers()
+                .iter()
+                .map(|header| {
+                    let value = match header.value().as_text() {
+                        Some(text) => unfold(text),
+                        None => unfold(&String::from_utf8_lossy(header.raw_value())),
+                    };
+                    (header.raw_name().to_owned(), value)
+                })
+                .collect(),
+            attachments: message
+                .attachments()
+                .map(|part| Attachment {
+                    name: part.attachment_name().map(Into::into),
+                    content_type: part.content_type().map_or_else(
+                        || "application/octet-stream".to_owned(),
+                        |kind| match kind.subtype() {
+                            Some(subtype) => format!("{}/{subtype}", kind.ctype()),
+                            None => kind.ctype().to_owned(),
+                        },
+                    ),
+                    content_id: part.content_id().map(Into::into),
+                    content: part.decoded().into_owned(),
+                })
+                .collect(),
+            raw: None,
+        })
+    }
+
+    /// The value of the first header with this name, whatever its case.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(header, _)| header.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+fn addresses(list: Option<AddressList<'_>>) -> Vec<Address> {
+    list.into_iter()
+        .flat_map(|list| list.mailboxes().collect::<Vec<_>>())
+        .filter_map(|mailbox| {
+            Some(Address {
+                name: mailbox.name().map(Into::into),
+                email: mailbox.address()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+fn unfold(value: &str) -> String {
+    value
+        .replace("\r\n", "")
+        .replace('\n', "")
+        .trim()
+        .to_owned()
+}
+
+/// A message ID without its angle brackets, the first of several.
+pub(crate) fn message_id(value: &str) -> Option<String> {
+    let id = value.split_whitespace().next()?;
+
+    Some(id.trim_start_matches('<').trim_end_matches('>').to_owned())
+}
+
+/// Bytes as base64 in a queued job's JSON, rather than a list of numbers.
+mod base64_bytes {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    use serde::{Deserialize, Deserializer, Serializer, de};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&STANDARD.encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        STANDARD
+            .decode(String::deserialize(deserializer)?)
+            .map_err(de::Error::custom)
+    }
+
+    pub mod option {
+        use super::*;
+
+        pub fn serialize<S: Serializer>(
+            bytes: &Option<Vec<u8>>,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            match bytes {
+                Some(bytes) => super::serialize(bytes, serializer),
+                None => serializer.serialize_none(),
+            }
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Option<Vec<u8>>, D::Error> {
+            Option::<String>::deserialize(deserializer)?
+                .map(|text| STANDARD.decode(text).map_err(de::Error::custom))
+                .transpose()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EMAIL: &str = include_str!("../tests/fixtures/email.eml");
+
+    #[test]
+    fn a_mime_message_is_parsed_with_its_attachments() {
+        let email = InboundEmail::from_mime(EMAIL).unwrap();
+
+        assert_eq!(email.message_id.as_deref(), Some("order-1042@shop.example"));
+        assert_eq!(email.in_reply_to.as_deref(), Some("question-7@example.com"));
+        assert_eq!(
+            email.from,
+            Some(Address {
+                name: Some("Ada Lovelace".into()),
+                email: "ada@example.com".into(),
+            })
+        );
+        let to: Vec<_> = email.to.iter().map(|to| to.email.as_str()).collect();
+        assert_eq!(to, ["orders@shop.example", "support@shop.example"]);
+        assert_eq!(email.cc[0].email, "charles@example.com");
+        assert_eq!(email.subject.as_deref(), Some("Order 1042: café receipt"));
+        assert_eq!(
+            email.text.as_deref(),
+            Some("Please find the receipt attached.")
+        );
+        assert_eq!(
+            email.html.as_deref(),
+            Some("<p>Please find the receipt attached.</p><img src=\"cid:logo@shop\">")
+        );
+        assert_eq!(email.header("x-mailer"), Some("Analytical Engine 1.0"));
+        assert_eq!(email.header("X-Folded"), Some("one two"));
+        assert_eq!(email.raw.as_deref(), Some(EMAIL.as_bytes()));
+
+        let [logo, receipt] = email.attachments.as_slice() else {
+            panic!("two attachments: {:?}", email.attachments);
+        };
+        assert_eq!(receipt.name.as_deref(), Some("receipt.pdf"));
+        assert_eq!(receipt.content_type, "application/pdf");
+        assert_eq!(receipt.content, b"%PDF-1.4 receipt");
+        assert_eq!(logo.content_type, "image/png");
+        assert_eq!(logo.content_id.as_deref(), Some("logo@shop"));
+        assert_eq!(logo.content, b"\x89PNG");
+    }
+
+    #[test]
+    fn a_plain_message_has_no_html() {
+        let email = InboundEmail::from_mime("Subject: Hi\r\n\r\nJust text\r\n").unwrap();
+
+        assert_eq!(email.text.as_deref(), Some("Just text\r\n"));
+        assert_eq!(email.html, None);
+        assert!(email.attachments.is_empty());
+    }
+
+    #[test]
+    fn a_header_block_gives_the_addresses_without_a_body() {
+        let email = InboundEmail::from_headers(
+            "From: Ada <ada@example.com>\r\nTo: orders@shop.example\r\nSubject: Hello",
+        );
+
+        assert_eq!(email.from.unwrap().email, "ada@example.com");
+        assert_eq!(email.to[0].email, "orders@shop.example");
+        assert_eq!(email.subject.as_deref(), Some("Hello"));
+        assert_eq!((email.text, email.raw), (None, None));
+    }
+
+    #[test]
+    fn address_lists_keep_their_names() {
+        assert_eq!(
+            Address::parse_list("\"Lovelace, Ada\" <ada@example.com>, bob@example.com"),
+            [
+                Address {
+                    name: Some("Lovelace, Ada".into()),
+                    email: "ada@example.com".into(),
+                },
+                Address {
+                    name: None,
+                    email: "bob@example.com".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn message_ids_lose_their_brackets() {
+        assert_eq!(message_id(" <a@b> <c@d>").as_deref(), Some("a@b"));
+        assert_eq!(message_id("e@f").as_deref(), Some("e@f"));
+        assert_eq!(message_id(""), None);
+    }
+
+    #[test]
+    fn emails_survive_a_queued_job() {
+        let email = InboundEmail::from_mime(EMAIL).unwrap();
+        let json = serde_json::to_value(&email).unwrap();
+
+        assert_eq!(
+            json["attachments"][1]["content"],
+            "JVBERi0xLjQgcmVjZWlwdA=="
+        );
+        assert_eq!(serde_json::from_value::<InboundEmail>(json).unwrap(), email);
+    }
+}
