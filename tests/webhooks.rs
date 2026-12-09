@@ -11,6 +11,7 @@ use base64::engine::general_purpose::STANDARD;
 use laravel::container::Inject;
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::client;
+use laravel::http::middleware::PreventRequestForgery;
 use laravel::storage;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -664,5 +665,36 @@ async fn the_webhook_path_is_configurable() {
             assert_eq!(inbox(app).await.len(), 1);
         },
     )
+    .await;
+}
+
+#[laravel::test]
+async fn a_webhook_in_the_web_group_needs_its_csrf_exemption() {
+    let app = configure(&[("APP_ENV", "local")])
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.post("/inbound/{driver}/{token?}", laravel_mailbox::webhook);
+                route
+                    .post("/exempt/{driver}/{token?}", laravel_mailbox::webhook)
+                    .without_middleware::<PreventRequestForgery>();
+            });
+        })
+        .create();
+    app.scope(async || {
+        app.post("/inbound/local")
+            .header("sec-fetch-site", "cross-site")
+            .body(EMAIL)
+            .await
+            .assert_forbidden()
+            .assert_header("x-csrf-error", "token-mismatch");
+        assert!(inbox(&app).await.is_empty());
+
+        app.post("/exempt/local")
+            .header("sec-fetch-site", "cross-site")
+            .body(EMAIL)
+            .await
+            .assert_ok();
+        assert_eq!(inbox(&app).await.len(), 1);
+    })
     .await;
 }

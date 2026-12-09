@@ -1,6 +1,6 @@
-use laravel::db::{AnyTransaction, Driver};
+use laravel::db::{Driver, Transaction};
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("mailbox_inbound_emails", |table| {
             table.id();

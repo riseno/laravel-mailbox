@@ -2,11 +2,13 @@
 
 Inbound email for [Laravel Rust](https://laravel.com/rust), the counterpart of [beyondcode/laravel-mailbox](https://github.com/beyondcode/laravel-mailbox) for PHP. Mailgun, Postmark, Amazon SES, SendGrid and Resend post each email they receive to a webhook in your application. The crate checks that the provider sent it, parses it into one `InboundEmail` type whichever provider it came from, and routes it to your handlers by its sender, recipients or subject, as routes send requests to handlers.
 
-Requires Rust 1.99 or newer and `laravel-rust` 0.2.0:
+Requires Rust 1.99 or newer and `laravel-rust` 0.3.0:
 
 ```toml
-laravel-mailbox = "0.1"
+laravel-mailbox = "0.2"
 ```
+
+For `laravel-rust` 0.2, use `laravel-mailbox = "0.1"`.
 
 Register the provider in `src/app.rs`, with your mailbox routes:
 
@@ -91,7 +93,7 @@ Where a provider sends the raw message, it's parsed with [mail-parser](https://c
 
 The provider registers one route, `POST /laravel-mailbox/{driver}/{token?}`, where `driver` is `mailgun`, `postmark`, `ses`, `sendgrid`, `resend` or `local`. `MAILBOX_PATH` changes the `/laravel-mailbox` prefix.
 
-The route is registered with `routing.routes(..)`, outside the `web` group, so it has no session and `PreventRequestForgery` doesn't check it: a provider's server can't send your CSRF token. The provider's signature, or the credentials in the URL, take the token's place. You don't need to exclude the route from CSRF protection yourself. If you register the webhook handler `laravel_mailbox::webhook` in your own `web` routes instead, exclude it there, as for any webhook:
+The route is registered with `routing.routes(..)`, outside the `web` group, so it has no session and `PreventRequestForgery` doesn't check it: a provider's server can't send your CSRF token. The provider's signature, or the credentials in the URL, take the token's place. You don't need to exclude the route from CSRF protection yourself. If you register the webhook handler `laravel_mailbox::webhook` in your own `web` routes instead, exclude it there, as for any webhook, or every post gets a `403` with an `X-CSRF-Error: token-mismatch` header:
 
 ```rust
 route
@@ -255,7 +257,7 @@ async fn order_emails_are_queued(_app: Application) -> laravel::Result<()> {
 
 ## Testing the crate
 
-The unit tests sit next to the code they test: pattern matching and parameters, typed parameter parsing, every routing rule including the fallback, the catch-all and a failing handler, MIME parsing with attachments, inline images and folded headers, each provider's payload from its documentation, and each signature scheme, accepted and refused. The signatures are computed in the tests from throwaway keys, apart from the crate's code: Mailgun's HMAC, Svix's HMAC for Resend, an ECDSA key for SendGrid, and a test RSA certificate for SNS, signed with OpenSSL for both signature versions. `tests/webhooks.rs` posts to each provider's route through Laravel's test client, with Mailgun's raw and parsed forms, Postmark's basic auth and token, SendGrid's signed and parsed forms, SES's SNS and S3 actions and its subscription confirmation, and Resend's fetched email, faking SNS's certificate and Resend's API with `client::fake()`. `tests/mailbox.rs` sends built emails through the routes and the queue, and `tests/storage.rs`, with the `database` feature, stores emails in SQLite and on a fake disk and cleans them.
+The unit tests sit next to the code they test: pattern matching and parameters, typed parameter parsing, every routing rule including the fallback, the catch-all and a failing handler, MIME parsing with attachments, inline images and folded headers, each provider's payload from its documentation, and each signature scheme, accepted and refused. The signatures are computed in the tests from throwaway keys, apart from the crate's code: Mailgun's HMAC, Svix's HMAC for Resend, an ECDSA key for SendGrid, and a test RSA certificate for SNS, signed with OpenSSL for both signature versions. `tests/webhooks.rs` posts to each provider's route through Laravel's test client, with Mailgun's raw and parsed forms, Postmark's basic auth and token, SendGrid's signed and parsed forms, SES's SNS and S3 actions and its subscription confirmation, and Resend's fetched email, faking SNS's certificate and Resend's API with `client::fake()`, and checks that the handler in a `web` route needs its CSRF exemption. `tests/mailbox.rs` sends built emails through the routes and the queue, and `tests/storage.rs`, with the `database` feature, stores emails in SQLite and on a fake disk and cleans them.
 
 ## License
 

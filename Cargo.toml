@@ -1,6 +1,6 @@
 [package]
 name = "laravel-mailbox"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99"
 description = "Receives inbound email from Mailgun, Postmark, Amazon SES, SendGrid and Resend webhooks in Laravel Rust, and routes it to handlers."
@@ -22,7 +22,7 @@ features = ["database", "laravel/database-sqlite"]
 database = ["laravel/database"]
 
 [dependencies]
-laravel = { package = "laravel-rust", version = "=0.2.0", default-features = false }
+laravel = { package = "laravel-rust", version = "=0.3.0", default-features = false }
 # `full_encoding` decodes the Chinese, Japanese and Korean character sets too.
 mail-parser = { version = "1.0", features = ["full_encoding"] }
 # The rest are already in laravel-rust's dependency tree. `multer` is the version Laravel parses
@@ -42,5 +42,5 @@ url = "2"
 
 [dev-dependencies]
 # The storage tests keep the emails in SQLite.
-laravel = { package = "laravel-rust", version = "=0.2.0", default-features = false, features = ["database-sqlite"] }
+laravel = { package = "laravel-rust", version = "=0.3.0", default-features = false, features = ["database-sqlite"] }
 tokio = { version = "1", features = ["macros", "rt"] }
