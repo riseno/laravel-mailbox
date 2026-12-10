@@ -1,0 +1,132 @@
+# laravel-mailbox reference
+
+Every public item is at the crate root, as `laravel_mailbox::Name`. The [README](../README.md) shows how to use them, and [docs.rs](https://docs.rs/laravel-mailbox) has the full documentation.
+
+- [Service provider](#service-provider)
+- [Routes and handlers](#routes-and-handlers)
+- [The email](#the-email)
+- [Configuration](#configuration)
+- [Feature flags](#feature-flags)
+- [Provider checks](#provider-checks)
+- [Webhook responses](#webhook-responses)
+- [Stored emails](#stored-emails)
+- [Logging](#logging)
+
+## Service provider
+
+| Item | What it does |
+| --- | --- |
+| `MailboxServiceProvider::new(routes: impl FnOnce(&mut Mailbox))` | Registers the mailbox routes, and `POST {MAILBOX_PATH}/{driver}/{token?}` outside the `web` group, limited to 64 MB. With `database`, also the `mailbox_inbound_emails` migration and `mailbox:clean`, scheduled daily while `MAILBOX_STORE` is on |
+| `webhook` | The route's handler, for registering it yourself. `driver` is `mailgun`, `postmark`, `ses`, `sendgrid`, `resend` or `local`, and `token` is the URL's last segment |
+| `receive(email: InboundEmail)` | Sends an email through the mailbox, as the webhooks do, and stores it when `MAILBOX_STORE` is on. Returns `laravel::Result<()>` |
+
+## Routes and handlers
+
+| Item | What it does |
+| --- | --- |
+| `Mailbox::from(pattern, handler)` | Routes emails whose `From` address matches |
+| `Mailbox::to(pattern, handler)` | Routes emails with a `To` address or an envelope recipient that matches |
+| `Mailbox::cc(pattern, handler)` | Routes emails with a `Cc` address that matches |
+| `Mailbox::subject(pattern, handler)` | Routes emails whose subject matches |
+| `Mailbox::fallback(handler)` | Handles the emails no `from`, `to`, `cc` or `subject` route matched |
+| `Mailbox::catch_all(handler)` | Handles every email, after its other routes |
+| `Route::queued()` | Runs the route's handler as a `HandleEmail` job. Each `Mailbox` method returns the `&mut Route` |
+| `Handler<Args>` | An async function that takes the `InboundEmail`, then `FromEmail` arguments, and returns `()` or `laravel::Result<()>` |
+| `FromEmail` | A handler argument after the email: `Params<T>`, `Inject<T>` or `Section<T>` |
+| `Params<T>(pub T)` | The pattern's parameters, as one value, a tuple in the pattern's order, or a struct whose fields name them. Derefs to `T` |
+| `HandleEmail { route, email, params }` | The job, named `mailbox.handle`, that runs a queued route: the route's position, the email, and the parameters by name |
+
+A pattern that names a parameter twice, such as `{id}-{id}`, panics when its route is added.
+
+## The email
+
+`InboundEmail` derives `Clone`, `Default`, `PartialEq`, `Serialize` and `Deserialize`.
+
+| Field | Holds |
+| --- | --- |
+| `message_id: Option<String>` | The `Message-ID`, without angle brackets |
+| `in_reply_to: Option<String>` | The first ID of `In-Reply-To`, without angle brackets |
+| `from: Option<Address>` | The `From` address |
+| `to: Vec<Address>`, `cc: Vec<Address>` | The `To` and `Cc` addresses |
+| `recipients: Vec<String>` | The envelope's recipients, as the provider reports them, such as a `Bcc` address |
+| `subject: Option<String>` | The subject |
+| `text: Option<String>`, `html: Option<String>` | The bodies, decoded to UTF-8 |
+| `headers: Vec<(String, String)>` | Every header, in order, unfolded |
+| `attachments: Vec<Attachment>` | The attachments, including inline images |
+| `raw: Option<Vec<u8>>` | The raw MIME message, when the provider sent it |
+
+| Item | What it does |
+| --- | --- |
+| `InboundEmail::from_mime(raw)` | Parses a raw MIME message, or returns `None` for bytes that aren't one |
+| `InboundEmail::header(name)` | The first header with that name, whatever its case |
+| `Address { name: Option<String>, email: String }` | An address and its display name |
+| `Address::parse_list(header)` | Parses an address list, such as `Ada Lovelace <ada@example.com>, bob@example.com` |
+| `Attachment { name, content_type, content_id, content }` | A file or inline part: the sender's file name, the MIME type, the `Content-ID` without angle brackets, and the bytes, serialized as base64 |
+
+## Configuration
+
+`MailboxConfig` is the `Section` the provider reads from the environment. Its `Debug` output redacts the secrets. Where a field has two variables, the first one set wins.
+
+| Variable | Field | Default | For |
+| --- | --- | --- | --- |
+| `MAILBOX_PATH` | `path` | `/laravel-mailbox` | The webhook route's prefix |
+| `MAILBOX_HTTP_USERNAME`, `MAILBOX_HTTP_PASSWORD` | `http_username`, `http_password` | none | Basic auth for Postmark and SendGrid |
+| `MAILBOX_HTTP_TOKEN` | `http_token` | none | The URL's last segment for Postmark and SendGrid |
+| `MAILBOX_MAILGUN_SIGNING_KEY`, `MAILGUN_WEBHOOK_SIGNING_KEY` | `mailgun_signing_key` | none | Mailgun |
+| `MAILBOX_SENDGRID_VERIFICATION_KEY` | `sendgrid_verification_key` | none | SendGrid's security policy public key, in base64 |
+| `MAILBOX_SES_TOPIC_ARN` | `ses_topic_arns` | none | The SNS topics SES publishes to, comma-separated |
+| `MAILBOX_SES_DISK` | `ses_disk` | none | The disk on the bucket of an SES S3 action |
+| `MAILBOX_RESEND_WEBHOOK_SECRET`, `RESEND_WEBHOOK_SECRET` | `resend_webhook_secret` | none | Resend's `whsec_` signing secret |
+| `MAILBOX_RESEND_API_KEY`, `RESEND_API_KEY` | `resend_api_key` | none | The key that fetches Resend's received emails |
+| `MAILBOX_STORE` | `store` | `false` | Storing each email, with `database` |
+| `MAILBOX_STORE_DISK` | `store_disk` | none | A disk for the raw messages instead of the table, with `database` |
+| `MAILBOX_RETENTION_DAYS` | `retention_days` | `7` | How long `mailbox:clean` keeps emails, with `database` |
+
+## Feature flags
+
+| Feature | Adds |
+| --- | --- |
+| `database` | `TABLE`, the `mailbox_inbound_emails` migration, `mailbox:clean`, storing in `receive`, and the `MAILBOX_STORE*` and `MAILBOX_RETENTION_DAYS` settings. It needs one of `laravel-rust`'s database drivers in the application |
+
+## Provider checks
+
+| Driver | A request is accepted when |
+| --- | --- |
+| `mailgun` | Its HMAC-SHA256 signature of `timestamp` and `token` matches the signing key |
+| `postmark` | Its basic auth credentials, its URL's token, or both, whichever are set, match |
+| `ses` | Its SNS signature, version 1 (SHA-1) or 2 (SHA-256), checks out against the certificate at `SigningCertURL`, an `https` URL on an `sns.<region>.amazonaws.com` host, and its topic is in `MAILBOX_SES_TOPIC_ARN`. A subscription is confirmed by visiting its `SubscribeURL`, and SES's other notifications are ignored |
+| `sendgrid` | Its ECDSA signature of the `X-Twilio-Email-Event-Webhook-Timestamp` header and the body checks out, and its credentials or token match, whichever are set |
+| `resend` | Its Svix signature matches and was made within five minutes of now. Events other than `email.received` are ignored |
+| `local` | `APP_ENV` is `local` |
+
+## Webhook responses
+
+| Response | When |
+| --- | --- |
+| `200 OK` | The email was routed, or the request needed no routing, such as an SNS subscription confirmation |
+| `400` | The payload isn't what the provider sends |
+| `401` | Postmark's or SendGrid's basic auth credentials are wrong or missing |
+| `403` | The signature or the URL's token is wrong or missing. Nothing in the request is processed |
+| `404` | The provider's secret isn't set, which the log names, or the driver is unknown, or `local` outside `APP_ENV=local` |
+| `413` | The body is larger than 64 MB |
+| `5xx` | A handler failed. The provider sends the email again later |
+
+## Stored emails
+
+With `database`, `TABLE` is `"mailbox_inbound_emails"`, and `mailbox:clean` deletes its rows older than `MAILBOX_RETENTION_DAYS`, with their files.
+
+| Column | Holds |
+| --- | --- |
+| `id` | The row's ID |
+| `message_id` | The email's `Message-ID`, up to 255 characters, indexed |
+| `message` | The raw message, or null when it's on a disk or the provider sent none |
+| `disk`, `path` | Where the raw message is, with `MAILBOX_STORE_DISK` |
+| `created_at` | When it was stored, indexed |
+
+## Logging
+
+| Level | Logs |
+| --- | --- |
+| `info` | Each email received, with its driver, message ID and sender, and each confirmed SNS subscription |
+| `warn` | Each refused request with the reason, and a provider whose secret isn't set |
+| `debug` | Each route run, with `laravel_mailbox=debug` in `LOG_LEVEL` |
