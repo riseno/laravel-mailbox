@@ -7,6 +7,7 @@ description = "Receives inbound email from Mailgun, Postmark, Amazon SES, SendGr
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/riseno/laravel-mailbox"
+homepage = "https://packages.atomesh.io/packages/laravel-mailbox"
 keywords = ["laravel", "email", "inbound", "webhook", "mailbox"]
 categories = ["web-programming", "email"]
 # Git already leaves these out. This keeps them out when packaging outside git too.
