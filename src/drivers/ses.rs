@@ -3,8 +3,9 @@ use base64::engine::general_purpose::STANDARD;
 use laravel::storage;
 use serde::Deserialize;
 
-use crate::webhook::{self, MAX_BODY, Webhook, not_configured, rejected};
-use crate::{InboundEmail, MailboxConfig, sns};
+use crate::drivers::sns;
+use crate::http::webhook::{self, MAX_BODY, Webhook, not_configured, rejected};
+use crate::{InboundEmail, MailboxConfig};
 
 /// An SES receipt rule's notification, which SNS signs and posts.
 ///
@@ -109,7 +110,7 @@ mod tests {
 
     use super::*;
 
-    const EMAIL: &str = include_str!("../tests/fixtures/email.eml");
+    const EMAIL: &str = include_str!("../../tests/fixtures/email.eml");
 
     fn config() -> MailboxConfig {
         MailboxConfig::from_env(&Env::from_iter([("MAILBOX_SES_TOPIC_ARN", "arn")]))

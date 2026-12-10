@@ -11,27 +11,17 @@
 //! With the `database` feature, each email can be kept in `mailbox_inbound_emails`, and
 //! `mailbox:clean` deletes those older than the retention.
 
-mod auth;
 #[cfg(feature = "database")]
 mod command;
 mod config;
+mod drivers;
 mod email;
-mod handler;
+mod http;
 mod job;
-mod local;
-mod mailbox;
-mod mailgun;
-mod params;
-mod pattern;
-mod postmark;
 mod provider;
-mod resend;
-mod sendgrid;
-mod ses;
-mod sns;
+mod routing;
 #[cfg(feature = "database")]
 mod storage;
-mod webhook;
 
 #[cfg(test)]
 #[path = "../tests/common/mod.rs"]
@@ -39,11 +29,11 @@ mod common;
 
 pub use config::MailboxConfig;
 pub use email::{Address, Attachment, InboundEmail};
-pub use handler::{FromEmail, Handler};
+pub use http::webhook::webhook;
 pub use job::HandleEmail;
-pub use mailbox::{Mailbox, Route, receive};
-pub use params::Params;
 pub use provider::MailboxServiceProvider;
+pub use routing::handler::{FromEmail, Handler};
+pub use routing::mailbox::{Mailbox, Route, receive};
+pub use routing::params::Params;
 #[cfg(feature = "database")]
 pub use storage::TABLE;
-pub use webhook::webhook;

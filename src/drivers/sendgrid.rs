@@ -6,8 +6,9 @@ use ring::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
 use serde::Deserialize;
 
 use crate::email::message_id;
-use crate::webhook::{self, Form, Webhook, not_configured, rejected};
-use crate::{InboundEmail, MailboxConfig, auth};
+use crate::http::auth;
+use crate::http::webhook::{self, Form, Webhook, not_configured, rejected};
+use crate::{InboundEmail, MailboxConfig};
 
 const SIGNATURE: &str = "x-twilio-email-event-webhook-signature";
 const TIMESTAMP: &str = "x-twilio-email-event-webhook-timestamp";

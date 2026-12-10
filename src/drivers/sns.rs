@@ -13,7 +13,7 @@ use serde::Deserialize;
 use url::Url;
 use webpki::EndEntityCert;
 
-use crate::webhook::rejected;
+use crate::http::webhook::rejected;
 
 /// The hosts that serve SNS's signing certificates and subscription URLs, as AWS's own message
 /// validators accept them.

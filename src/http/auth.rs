@@ -3,7 +3,7 @@ use base64::engine::general_purpose::STANDARD;
 use subtle::ConstantTimeEq;
 
 use crate::MailboxConfig;
-use crate::webhook::{Webhook, rejected};
+use crate::http::webhook::{Webhook, rejected};
 
 /// Whether basic auth credentials or a token are set for the providers that sign nothing.
 pub(crate) fn configured(config: &MailboxConfig) -> bool {

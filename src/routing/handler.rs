@@ -6,7 +6,8 @@ use futures_util::future::BoxFuture;
 use laravel::container::{__Injectable, CallbackResult};
 use serde::de::DeserializeOwned;
 
-use crate::{InboundEmail, Params, params};
+use crate::routing::params;
+use crate::{InboundEmail, Params};
 
 /// An argument a mailbox handler takes after the email: the route's [`Params`], a service as
 /// `Inject<T>`, or a config section as `Section<T>`.

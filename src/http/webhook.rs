@@ -8,10 +8,8 @@ use laravel::config::Section;
 use laravel::routing::Params;
 use serde::de::DeserializeOwned;
 
-use crate::{
-    Address, Attachment, InboundEmail, MailboxConfig, local, mailgun, postmark, resend, sendgrid,
-    ses,
-};
+use crate::drivers::{local, mailgun, postmark, resend, sendgrid, ses};
+use crate::{Address, Attachment, InboundEmail, MailboxConfig};
 
 /// The largest webhook body, and the largest message read from an SES bucket. It leaves room for
 /// the providers' largest emails, 35 MB at Postmark and 40 MB at SES, once in base64.

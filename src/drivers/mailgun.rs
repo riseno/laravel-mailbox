@@ -3,9 +3,9 @@ use std::fmt::Write as _;
 
 use ring::hmac;
 
-use crate::auth::same;
 use crate::email::message_id;
-use crate::webhook::{self, Form, Webhook, not_configured, rejected};
+use crate::http::auth::same;
+use crate::http::webhook::{self, Form, Webhook, not_configured, rejected};
 use crate::{InboundEmail, MailboxConfig};
 
 /// A Mailgun route's `forward()` or `store(notify=...)` post, signed with the HTTP webhook signing

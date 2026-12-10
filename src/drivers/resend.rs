@@ -4,8 +4,8 @@ use laravel::http::client;
 use ring::hmac;
 use serde::Deserialize;
 
-use crate::auth::same;
-use crate::webhook::{self, Webhook, not_configured, rejected};
+use crate::http::auth::same;
+use crate::http::webhook::{self, Webhook, not_configured, rejected};
 use crate::{InboundEmail, MailboxConfig};
 
 const API: &str = "https://api.resend.com";
@@ -193,13 +193,13 @@ mod tests {
     #[test]
     fn the_webhook_and_the_api_response_parse() {
         let event: Event =
-            serde_json::from_str(include_str!("../tests/fixtures/resend-webhook.json")).unwrap();
+            serde_json::from_str(include_str!("../../tests/fixtures/resend-webhook.json")).unwrap();
         assert_eq!(event.kind, "email.received");
         assert_eq!(event.data.email_id, "56761188-7520-42d8-8898-ff6fc54ce618");
         assert_eq!(event.data.to, ["delivered@resend.dev"]);
 
         let received: Received =
-            serde_json::from_str(include_str!("../tests/fixtures/resend-email.json")).unwrap();
+            serde_json::from_str(include_str!("../../tests/fixtures/resend-email.json")).unwrap();
         assert!(
             received
                 .raw

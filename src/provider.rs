@@ -3,7 +3,7 @@ use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 use laravel::http::middleware::{LimitBody, LimitUploads};
 
-use crate::webhook::{MAX_BODY, webhook};
+use crate::http::webhook::{MAX_BODY, webhook};
 use crate::{Mailbox, MailboxConfig};
 
 #[cfg(feature = "database")]

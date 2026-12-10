@@ -1,8 +1,8 @@
 use std::fmt;
 
-use crate::handler::{self, BoxedHandler};
 use crate::job::HandleEmail;
-use crate::pattern::Pattern;
+use crate::routing::handler::{self, BoxedHandler};
+use crate::routing::pattern::Pattern;
 use crate::{Handler, InboundEmail};
 
 /// Routes `email` through the application's mailbox, as the webhooks do, and stores it when

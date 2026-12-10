@@ -3,8 +3,9 @@ use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 
 use crate::email::message_id;
-use crate::webhook::{self, Webhook, not_configured};
-use crate::{Address, Attachment, InboundEmail, MailboxConfig, auth};
+use crate::http::auth;
+use crate::http::webhook::{self, Webhook, not_configured};
+use crate::{Address, Attachment, InboundEmail, MailboxConfig};
 
 /// Postmark's inbound webhook, a JSON document. Postmark signs nothing, so its URL carries basic
 /// auth credentials or a token.
@@ -132,7 +133,7 @@ mod tests {
     use super::*;
 
     /// Postmark's example inbound JSON, from its documentation.
-    const PAYLOAD: &str = include_str!("../tests/fixtures/postmark.json");
+    const PAYLOAD: &str = include_str!("../../tests/fixtures/postmark.json");
 
     #[test]
     fn postmarks_parsed_json_fills_an_email() {
