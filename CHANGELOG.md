@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
+- Requires `laravel-rust` 0.4.0. For `laravel-rust` 0.3, stay on 0.2.
+- No other changes: the webhooks, routes and the `database` feature are the same.
 - Added the packages.atomesh.io page as the crate's homepage on crates.io.
 
 ## 0.2.1
