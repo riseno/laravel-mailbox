@@ -1,11 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.3.3
+
+Released on 2026-12-21.
 
 - **Security:** the `info` line for each received email named its `Message-ID` and the sender's address, so senders' addresses reached the application's logs and its error tracker's breadcrumbs. It now names the driver and `message_id_sha256`, the SHA-256 of the `Message-ID`. No other line the crate logs names an address, a subject, a body or an attachment, and the examples no longer log the sender, the subject or an attachment's name.
 - **Security:** the `ses` driver accepted a signed SNS notification of any age, as often as it was posted, so anyone who kept one could have its email handled again. It now refuses, with `403`, a message whose SNS `Timestamp` is more than `MAILBOX_SES_TOLERANCE` seconds from now (`MailboxConfig::ses_tolerance`), an hour by default, which covers SNS's longest retries.
 - **Security:** the `sendgrid` driver accepted a signed post of any age, and so did `mailgun`, whose signature covers only its `timestamp` and `token`, so a kept one would sign any email. They now refuse, with `403`, a post signed more than `MAILBOX_SENDGRID_TOLERANCE` seconds from now (`MailboxConfig::sendgrid_tolerance`), three days by default, or `MAILBOX_MAILGUN_TOLERANCE` (`mailgun_tolerance`), a day by default. The defaults outlast each provider's retries: three days at SendGrid and eight hours at Mailgun. Postmark, and SendGrid without a security policy, sign nothing, so there's no time to check.
 - `InboundEmail::ses_message_id`: SES's `mail.messageId`, from the signed notification. Only the `ses` driver sets it. It stays the same when a notification is posted again, so an app can skip an email it already handled, even one without a `Message-ID`; the README's "Duplicate emails" shows how. Jobs that 0.3.2 queued still run, with `None`. An exhaustive `InboundEmail { .. }` literal or pattern without `..` needs the new field.
+
+Upgrading: there are no migrations. A signed post older than its tolerance now gets `403` (`MAILBOX_SES_TOLERANCE`, `MAILBOX_SENDGRID_TOLERANCE`, `MAILBOX_MAILGUN_TOLERANCE`), and the received-email log line no longer has `message_id` or `from`.
 
 ## 0.3.2
 

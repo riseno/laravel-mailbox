@@ -1,6 +1,6 @@
 [package]
 name = "laravel-mailbox"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 rust-version = "1.99"
 description = "Receives inbound email from Mailgun, Postmark, Amazon SES, SendGrid and Resend webhooks in Laravel Rust, and routes it to handlers."
