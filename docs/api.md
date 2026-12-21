@@ -56,11 +56,13 @@ A pattern that names a parameter twice, such as `{id}-{id}`, panics when its rou
 | `attachments: Vec<Attachment>` | The attachments, including inline images |
 | `raw: Option<Vec<u8>>` | The raw MIME message, when the provider sent it |
 | `verdicts: Option<Verdicts>` | SES's verdicts, from its signed notification. `None` for the other drivers, and never read from the headers |
+| `fetched_from: Option<String>` | The mailbox that code fetched the email from, such as `sam@icloud.com`. Only code sets it, with `with_fetched_from`, and it's `None` for webhook mail |
 
 | Item | What it does |
 | --- | --- |
 | `InboundEmail::from_mime(raw)` | Parses a raw MIME message, or returns `None` for bytes that aren't one |
 | `InboundEmail::header(name)` | The first header with that name, whatever its case |
+| `InboundEmail::with_fetched_from(mailbox)`, `fetched_from()` | Sets the mailbox that code fetched the email from, and reads it as `Option<&str>` |
 | `InboundEmail::passes_spam_check()`, `passes_virus_check()`, `passes_spf_check()`, `passes_dkim_check()`, `passes_dmarc_check()` | `true` when SES's verdict is `PASS`, and `false` for any other verdict or none |
 | `Verdicts { spam, virus, spf, dkim, dmarc, dmarc_policy }` | SES's receipt: an `Option<Verdict>` for each check, and an `Option<DmarcPolicy>` that SES gives when DMARC fails |
 | `Verdict` | `Pass`, `Fail`, `Gray`, `ProcessingFailed` or `Disabled`, serialized as SES's `PASS`, `FAIL`, `GRAY`, `PROCESSING_FAILED` and `DISABLED`. It's `#[non_exhaustive]`, and a status SES adds later reads as `None` |

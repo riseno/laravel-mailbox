@@ -62,6 +62,10 @@ pub struct InboundEmail {
     /// providers give none, and none are read from the message's headers, which a sender can
     /// write.
     pub verdicts: Option<Verdicts>,
+    /// The mailbox that code fetched this email from, such as `sam@icloud.com`. Only code sets
+    /// it, with [`with_fetched_from`](Self::with_fetched_from), and it is never read from the
+    /// message, so a sender can't write it. Webhook mail leaves it `None`.
+    pub fetched_from: Option<String>,
 }
 
 /// The checks Amazon SES ran on a received email, from its receipt.
@@ -170,6 +174,7 @@ impl InboundEmail {
                 .collect(),
             raw: None,
             verdicts: None,
+            fetched_from: None,
         })
     }
 
@@ -179,6 +184,17 @@ impl InboundEmail {
             .iter()
             .find(|(header, _)| header.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
+    }
+
+    /// Sets the mailbox that this email was fetched from.
+    pub fn with_fetched_from(mut self, mailbox: impl Into<String>) -> Self {
+        self.fetched_from = Some(mailbox.into());
+        self
+    }
+
+    /// The mailbox that this email was fetched from, or `None` for webhook mail.
+    pub fn fetched_from(&self) -> Option<&str> {
+        self.fetched_from.as_deref()
     }
 
     /// Whether SES's spam scan passed the email. It's `false` when SES found spam, couldn't
@@ -395,6 +411,28 @@ mod tests {
         json.as_object_mut().unwrap().remove("verdicts");
         let queued = serde_json::from_value::<InboundEmail>(json).unwrap();
         assert_eq!(queued.verdicts, None);
+    }
+
+    #[test]
+    fn fetched_from_is_set_by_code_and_old_jobs_lack_it() {
+        let email = InboundEmail::from_mime(EMAIL).unwrap();
+        assert_eq!(email.fetched_from(), None);
+
+        let email = email.with_fetched_from("sam@icloud.com");
+        assert_eq!(email.fetched_from(), Some("sam@icloud.com"));
+
+        let json = serde_json::to_value(&email).unwrap();
+        assert_eq!(json["fetched_from"], "sam@icloud.com");
+        assert_eq!(
+            serde_json::from_value::<InboundEmail>(json.clone()).unwrap(),
+            email
+        );
+
+        // A job that 0.3.1 queued has no `fetched_from`.
+        let mut json = json;
+        json.as_object_mut().unwrap().remove("fetched_from");
+        let queued = serde_json::from_value::<InboundEmail>(json).unwrap();
+        assert_eq!(queued.fetched_from(), None);
     }
 
     #[test]
