@@ -14,7 +14,7 @@ Each provider posts the emails it receives to a webhook, in its own format and w
 ## Install
 
 ```toml
-laravel-mailbox = "0.3"
+laravel-mailbox = "0.4"
 ```
 
 ## At a glance
@@ -318,7 +318,7 @@ async fn order_emails_are_queued(_app: Application) -> laravel::Result<()> {
 With the `database` feature, the crate keeps each email in a `mailbox_inbound_emails` table, as the PHP package does.
 
 ```toml
-laravel-mailbox = { version = "0.3", features = ["database"] }
+laravel-mailbox = { version = "0.4", features = ["database"] }
 ```
 
 ```ini
