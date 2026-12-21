@@ -56,6 +56,7 @@ A pattern that names a parameter twice, such as `{id}-{id}`, panics when its rou
 | `attachments: Vec<Attachment>` | The attachments, including inline images |
 | `raw: Option<Vec<u8>>` | The raw MIME message, when the provider sent it |
 | `verdicts: Option<Verdicts>` | SES's verdicts, from its signed notification. `None` for the other drivers, and never read from the headers |
+| `ses_message_id: Option<String>` | The ID SES gave the email, `mail.messageId` in its signed notification. It's the same when the notification is posted again, so dedupe on it. `None` for the other drivers |
 | `fetched_from: Option<String>` | The mailbox that code fetched the email from, such as `sam@icloud.com`. Only code sets it, with `with_fetched_from`, and it's `None` for webhook mail |
 
 | Item | What it does |
@@ -83,6 +84,7 @@ A pattern that names a parameter twice, such as `{id}-{id}`, panics when its rou
 | `MAILBOX_MAILGUN_SIGNING_KEY`, `MAILGUN_WEBHOOK_SIGNING_KEY` | `mailgun_signing_key` | none | Mailgun |
 | `MAILBOX_SENDGRID_VERIFICATION_KEY` | `sendgrid_verification_key` | none | SendGrid's security policy public key, in base64 |
 | `MAILBOX_SES_TOPIC_ARN` | `ses_topic_arns` | none | The SNS topics SES publishes to, comma-separated |
+| `MAILBOX_SES_TOLERANCE` | `ses_tolerance` | `3600` | How many seconds from now an SNS message may have been sent |
 | `MAILBOX_SES_DISK` | `ses_disk` | none | The disk on the bucket of an SES S3 action |
 | `MAILBOX_RESEND_WEBHOOK_SECRET`, `RESEND_WEBHOOK_SECRET` | `resend_webhook_secret` | none | Resend's `whsec_` signing secret |
 | `MAILBOX_RESEND_API_KEY`, `RESEND_API_KEY` | `resend_api_key` | none | The key that fetches Resend's received emails |
@@ -102,7 +104,7 @@ A pattern that names a parameter twice, such as `{id}-{id}`, panics when its rou
 | --- | --- |
 | `mailgun` | Its HMAC-SHA256 signature of `timestamp` and `token` matches the signing key |
 | `postmark` | Its basic auth credentials, its URL's token, or both, whichever are set, match |
-| `ses` | Its SNS signature, version 1 (SHA-1) or 2 (SHA-256), checks out against the certificate at `SigningCertURL`, an `https` URL on an `sns.<region>.amazonaws.com` host, and its topic is in `MAILBOX_SES_TOPIC_ARN`. A subscription is confirmed by visiting its `SubscribeURL`, and SES's other notifications are ignored. The receipt's verdicts fill `verdicts` |
+| `ses` | Its SNS signature, version 1 (SHA-1) or 2 (SHA-256), checks out against the certificate at `SigningCertURL`, an `https` URL on an `sns.<region>.amazonaws.com` host, its topic is in `MAILBOX_SES_TOPIC_ARN`, and its `Timestamp` is within `MAILBOX_SES_TOLERANCE` seconds of now. A subscription is confirmed by visiting its `SubscribeURL`, and SES's other notifications are ignored. The receipt's verdicts fill `verdicts`, and the notification's `mail.messageId` fills `ses_message_id` |
 | `sendgrid` | Its ECDSA signature of the `X-Twilio-Email-Event-Webhook-Timestamp` header and the body checks out, and its credentials or token match, whichever are set |
 | `resend` | Its Svix signature matches and was made within five minutes of now. Events other than `email.received` are ignored |
 | `local` | `APP_ENV` is `local` |
@@ -114,7 +116,7 @@ A pattern that names a parameter twice, such as `{id}-{id}`, panics when its rou
 | `200 OK` | The email was routed, or the request needed no routing, such as an SNS subscription confirmation |
 | `400` | The payload isn't what the provider sends |
 | `401` | Postmark's or SendGrid's basic auth credentials are wrong or missing |
-| `403` | The signature or the URL's token is wrong or missing. Nothing in the request is processed |
+| `403` | The signature or the URL's token is wrong or missing, or an SNS message was sent outside `MAILBOX_SES_TOLERANCE`. Nothing in the request is processed |
 | `404` | The provider's secret isn't set, which the log names, or the driver is unknown, or `local` outside `APP_ENV=local` |
 | `413` | The body is larger than 64 MB |
 | `5xx` | A handler failed. The provider sends the email again later |
@@ -135,6 +137,6 @@ With `database`, `TABLE` is `"mailbox_inbound_emails"`, and `mailbox:clean` dele
 
 | Level | Logs |
 | --- | --- |
-| `info` | Each email received, with its driver, message ID and sender, and each confirmed SNS subscription |
+| `info` | Each email received, with its driver and `message_id_sha256`, the SHA-256 of its `Message-ID`, and each confirmed SNS subscription. No line names an address, a subject, a body or an attachment |
 | `warn` | Each refused request with the reason, and a provider whose secret isn't set |
 | `debug` | Each route run, with `laravel_mailbox=debug` in `LOG_LEVEL` |

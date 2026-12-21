@@ -52,7 +52,7 @@ impl<T: __Injectable> FromEmail for T {
 /// use laravel_mailbox::{InboundEmail, Params};
 ///
 /// async fn reply(email: InboundEmail, Params(id): Params<u64>, app: Section<App>) -> laravel::Result<()> {
-///     tracing::info!(id, app = %app.name, from = ?email.from, "A reply");
+///     tracing::info!(id, app = %app.name, attachments = email.attachments.len(), "A reply");
 ///
 ///     Ok(())
 /// }

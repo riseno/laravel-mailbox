@@ -56,6 +56,7 @@ Each provider posts to `POST /laravel-mailbox/{driver}`, where `driver` is `mail
 - [Write a handler](#write-a-handler)
 - [Read the email](#read-the-email)
 - [SES verdicts](#ses-verdicts)
+- [Duplicate emails](#duplicate-emails)
 - [Connect a provider](#connect-a-provider)
 - [Develop locally](#develop-locally)
 - [Test your mailboxes](#test-your-mailboxes)
@@ -136,7 +137,7 @@ async fn support(email: InboundEmail, tickets: Inject<Tickets>) -> laravel::Resu
 }
 
 async fn reply(email: InboundEmail, Params((team, ticket)): Params<(String, u64)>) {
-    tracing::info!(team, ticket, from = ?email.from, "A reply to a ticket");
+    tracing::info!(team, ticket, attachments = email.attachments.len(), "A reply to a ticket");
 }
 ```
 
@@ -154,7 +155,7 @@ Every provider's payload becomes the same `InboundEmail`, with public fields.
 let sender = email.from.as_ref().map(|from| from.email.as_str());
 let spam_score = email.header("X-Spam-Score");
 for attachment in &email.attachments {
-    tracing::info!(name = ?attachment.name, content_type = attachment.content_type, "An attachment");
+    tracing::info!(content_type = attachment.content_type, size = attachment.content.len(), "An attachment");
 }
 ```
 
@@ -182,6 +183,18 @@ async fn family(email: InboundEmail) {
 - The other drivers leave `verdicts` as `None`, so every check is `false`. The verdicts are never read from the message's headers, such as `X-SES-Spam-Verdict`, which a sender can write.
 - A status SES adds later is read as `None` rather than refusing the email.
 
+## Duplicate emails
+
+A handler can get the same email twice: a provider posts it again when your webhook fails or is slow to answer, and SNS delivers at least once. Skip an email you already handled, by a key:
+
+```rust
+let key = email.ses_message_id.as_deref().or(email.message_id.as_deref());
+```
+
+- `ses_message_id` is the ID SES gave the email, from its signed notification. Every SES email has one, even one without a `Message-ID`, and it comes first because SES assigns it, while a sender writes its own `Message-ID`. The other drivers leave it `None`.
+- Write the key in the same transaction as the handler's work, in a column with a unique index, and return early when it's already there. Writing it first, as with `cache::add`, would skip the provider's retry when the handler then fails, and the email would be lost.
+- The `ses` driver refuses a notification sent more than `MAILBOX_SES_TOLERANCE` seconds ago, so one can't be posted again later. Within that window, only the key catches it.
+
 ## Connect a provider
 
 Point the provider at its webhook and set its secret. Until the secret is set, the webhook responds `404`.
@@ -202,7 +215,7 @@ MAILBOX_MAILGUN_SIGNING_KEY=your-webhook-signing-key
 
 **Postmark.** In your server's inbound stream, open **Settings** and set the **Webhook URL** with the credentials in it, `https://postmark:a-long-password@your-app.com/laravel-mailbox/postmark`, or a token as its last segment, `https://your-app.com/laravel-mailbox/postmark/a-long-random-token`. Check **Include raw email content in JSON payload**; without it, the email is built from Postmark's JSON fields. Postmark signs nothing, so the credentials are its only check.
 
-**Amazon SES.** Verify your domain for receiving, then create a receipt rule that publishes to an SNS topic with the Base64 encoding, for emails up to 150 KB, or delivers to an S3 bucket with an SNS topic, for emails up to 40 MB. Subscribe the URL above to the topic over HTTPS, with raw message delivery off; the webhook confirms the subscription itself. For the S3 action, set `MAILBOX_SES_DISK` to a disk whose root is the bucket's root, which needs `laravel-rust`'s `s3` feature. Messages from topics not in `MAILBOX_SES_TOPIC_ARN`, a comma-separated list, are refused, because anyone can make SNS sign a message for a topic of their own.
+**Amazon SES.** Verify your domain for receiving, then create a receipt rule that publishes to an SNS topic with the Base64 encoding, for emails up to 150 KB, or delivers to an S3 bucket with an SNS topic, for emails up to 40 MB. Subscribe the URL above to the topic over HTTPS, with raw message delivery off; the webhook confirms the subscription itself. For the S3 action, set `MAILBOX_SES_DISK` to a disk whose root is the bucket's root, which needs `laravel-rust`'s `s3` feature. Messages from topics not in `MAILBOX_SES_TOPIC_ARN`, a comma-separated list, are refused, because anyone can make SNS sign a message for a topic of their own. So is a message sent more than `MAILBOX_SES_TOLERANCE` seconds from now, an hour by default, so a notification can't be posted again later. SNS retries a delivery for at most an hour, with the time it signed, so a lower tolerance can refuse a late retry.
 
 **SendGrid.** In **Settings → Inbound Parse**, add your receiving domain and the URL above, and check **POST the raw, full MIME message**; without it, the email is built from the parts SendGrid parsed, read as UTF-8. Attach a security policy with signature verification to the parse setting, and set its public key. Instead, or as well, you may put credentials or a token in the URL, as for Postmark.
 
@@ -218,7 +231,7 @@ With `APP_ENV=local`, the `local` driver takes a raw message posted by hand.
 curl --data-binary @message.eml http://localhost:8000/laravel-mailbox/local
 ```
 
-In any other environment, it responds `404`. The webhooks log each email they receive at `info` and each refused request at `warn` with the reason. With `laravel_mailbox=debug` in `LOG_LEVEL`, they log each route they run.
+In any other environment, it responds `404`. The webhooks log each email they receive at `info`, with its driver and the SHA-256 of its `Message-ID` but no address or subject, and each refused request at `warn` with the reason. With `laravel_mailbox=debug` in `LOG_LEVEL`, they log each route they run.
 
 ## Test your mailboxes
 

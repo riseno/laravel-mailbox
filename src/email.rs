@@ -62,6 +62,11 @@ pub struct InboundEmail {
     /// providers give none, and none are read from the message's headers, which a sender can
     /// write.
     pub verdicts: Option<Verdicts>,
+    /// The ID Amazon SES gave the email, `mail.messageId` in its signed notification. Every SES
+    /// email has one, even one without a `Message-ID`, and it stays the same when the
+    /// notification is posted again, so it's the key to skip an email already handled. Only the
+    /// `ses` driver sets it.
+    pub ses_message_id: Option<String>,
     /// The mailbox that code fetched this email from, such as `sam@icloud.com`. Only code sets
     /// it, with [`with_fetched_from`](Self::with_fetched_from), and it is never read from the
     /// message, so a sender can't write it. Webhook mail leaves it `None`.
@@ -174,6 +179,7 @@ impl InboundEmail {
                 .collect(),
             raw: None,
             verdicts: None,
+            ses_message_id: None,
             fetched_from: None,
         })
     }

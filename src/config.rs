@@ -29,6 +29,11 @@ pub struct MailboxConfig {
     /// topics are refused, because anyone can make SNS sign a message.
     #[env("MAILBOX_SES_TOPIC_ARN", separator = ",")]
     pub ses_topic_arns: Vec<String>,
+    /// How many seconds from now an SNS message may have been sent, an hour by default. One sent
+    /// longer ago is refused, so a notification can't be posted again later. SNS retries a
+    /// delivery for at most an hour, with the timestamp it signed.
+    #[env("MAILBOX_SES_TOLERANCE", default = 3600)]
+    pub ses_tolerance: u64,
     /// The disk for the bucket an SES receipt rule's S3 action writes to.
     #[env("MAILBOX_SES_DISK")]
     pub ses_disk: Option<String>,
@@ -64,6 +69,7 @@ impl fmt::Debug for MailboxConfig {
             .field("mailgun_signing_key", &secret(&self.mailgun_signing_key))
             .field("sendgrid_verification_key", &self.sendgrid_verification_key)
             .field("ses_topic_arns", &self.ses_topic_arns)
+            .field("ses_tolerance", &self.ses_tolerance)
             .field("ses_disk", &self.ses_disk)
             .field(
                 "resend_webhook_secret",
@@ -100,6 +106,7 @@ mod tests {
         assert_eq!(config.path, "/laravel-mailbox");
         assert_eq!(config.mailgun_signing_key.as_deref(), Some("key-mailgun"));
         assert_eq!(config.ses_topic_arns.len(), 2);
+        assert_eq!(config.ses_tolerance, 3600);
         assert_eq!(config.resend_api_key.as_deref(), Some("re_123"));
         assert_eq!(config.http_token, None);
 

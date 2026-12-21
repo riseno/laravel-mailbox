@@ -1,11 +1,10 @@
 use std::collections::HashMap;
-use std::fmt::Write as _;
 
 use ring::hmac;
 
 use crate::email::message_id;
 use crate::http::auth::same;
-use crate::http::webhook::{self, Form, Webhook, not_configured, rejected};
+use crate::http::webhook::{self, Form, Webhook, hex, not_configured, rejected};
 use crate::{InboundEmail, MailboxConfig};
 
 /// A Mailgun route's `forward()` or `store(notify=...)` post, signed with the HTTP webhook signing
@@ -58,12 +57,7 @@ fn signed(key: &str, form: &Form) -> bool {
         &hmac::Key::new(hmac::HMAC_SHA256, key.as_bytes()),
         format!("{timestamp}{token}").as_bytes(),
     );
-    let expected = tag.as_ref().iter().fold(String::new(), |mut hex, byte| {
-        let _ = write!(hex, "{byte:02x}");
-        hex
-    });
-
-    same(signature, &expected)
+    same(signature, &hex(tag.as_ref()))
 }
 
 /// An email from the parts Mailgun parsed: its headers, bodies, and attached files.

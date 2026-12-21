@@ -3,6 +3,7 @@ use std::sync::LazyLock;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use laravel::http::client;
+use laravel::time::Timestamp;
 use regex::Regex;
 use ring::signature::{RSA_PKCS1_2048_8192_SHA1_FOR_LEGACY_USE_ONLY, UnparsedPublicKey};
 use rustls_pki_types::pem::PemObject as _;
@@ -70,6 +71,23 @@ impl Message {
         certificate
             .verify_signature(algorithm, signed.as_bytes(), &signature)
             .map_err(|_| rejected("ses", "the signature doesn't match"))
+    }
+
+    /// Refuses a message that SNS sent more than `tolerance` seconds from `now`, such as a
+    /// notification someone kept and posts again.
+    pub(crate) fn check_timestamp(&self, now: Timestamp, tolerance: u64) -> laravel::Result<()> {
+        let sent_at: Timestamp = self
+            .timestamp
+            .parse()
+            .map_err(|_| rejected("ses", "the timestamp isn't a date"))?;
+        if (now.as_second() - sent_at.as_second()).unsigned_abs() > tolerance {
+            return Err(rejected(
+                "ses",
+                "the message was sent more than MAILBOX_SES_TOLERANCE seconds from now",
+            ));
+        }
+
+        Ok(())
     }
 
     /// The `name\nvalue\n` lines that the signature covers, by message type.
@@ -160,7 +178,8 @@ mod tests {
 
     use super::*;
     use crate::common::{
-        SNS_CERT, SNS_CERT_URL, sns_notification, sns_sign, sns_subscription_confirmation,
+        SNS_CERT, SNS_CERT_URL, sns_notification, sns_sent_at, sns_sign,
+        sns_subscription_confirmation,
     };
 
     fn unsigned(mut message: serde_json::Value) -> Message {
@@ -206,6 +225,34 @@ mod tests {
         let mut without_token = sns_subscription_confirmation();
         without_token.as_object_mut().unwrap().remove("Token");
         assert_eq!(unsigned(without_token).string_to_sign(), None);
+    }
+
+    #[test]
+    fn a_message_sent_outside_the_tolerance_is_refused() {
+        let message = unsigned(sns_notification("hello"));
+
+        for seconds in [0, 3600, -3600] {
+            message.check_timestamp(sns_sent_at(seconds), 3600).unwrap();
+        }
+        for seconds in [3601, -3601] {
+            assert_eq!(
+                message
+                    .check_timestamp(sns_sent_at(seconds), 3600)
+                    .unwrap_err()
+                    .status(),
+                403
+            );
+        }
+
+        let mut undated = sns_notification("hello");
+        undated["Timestamp"] = json!("yesterday");
+        assert_eq!(
+            unsigned(undated)
+                .check_timestamp(sns_sent_at(0), 3600)
+                .unwrap_err()
+                .status(),
+            403
+        );
     }
 
     #[test]

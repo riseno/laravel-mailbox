@@ -26,6 +26,7 @@ pub(crate) async fn receive(
         return Err(rejected("ses", "the topic isn't in MAILBOX_SES_TOPIC_ARN"));
     }
     message.verify().await?;
+    message.check_timestamp(laravel::now().timestamp(), config.ses_tolerance)?;
 
     match message.kind.as_str() {
         "SubscriptionConfirmation" => {
@@ -41,8 +42,15 @@ pub(crate) async fn receive(
 #[serde(rename_all = "camelCase")]
 struct Notification {
     notification_type: String,
+    mail: Option<Mail>,
     receipt: Option<Receipt>,
     content: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Mail {
+    message_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -131,6 +139,7 @@ async fn notification(
     let mut email = webhook::mime(&raw)?;
     email.recipients = receipt.recipients;
     email.verdicts = Some(verdicts);
+    email.ses_message_id = notification.mail.and_then(|mail| mail.message_id);
 
     Ok(Some(email))
 }
@@ -178,6 +187,10 @@ mod tests {
             assert_eq!(email.message_id.as_deref(), Some("order-1042@shop.example"));
             assert_eq!(email.recipients, ["orders@shop.example"]);
             assert_eq!(email.raw.as_deref(), Some(EMAIL.as_bytes()));
+            assert_eq!(
+                email.ses_message_id.as_deref(),
+                Some("o3vrnil0e2ic28trm7dfhrc2v0clambda4nbp0g1")
+            );
         }
     }
 

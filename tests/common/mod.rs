@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use laravel::time::Timestamp;
 use ring::hmac;
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
@@ -108,6 +109,14 @@ const SNS_KEY: &str = concat!(
     "/tests/fixtures/test-only-sns-key.pem"
 );
 pub const SNS_TOPIC: &str = "arn:aws:sns:us-east-1:123456789012:inbound";
+/// When SNS sent the test messages.
+const SNS_TIMESTAMP: &str = "2026-12-08T12:00:00.000Z";
+
+/// `seconds` after SNS sent the test messages.
+pub fn sns_sent_at(seconds: i64) -> Timestamp {
+    let sent_at: Timestamp = SNS_TIMESTAMP.parse().unwrap();
+    Timestamp::from_second(sent_at.as_second() + seconds).unwrap()
+}
 
 /// An SNS notification of `message`, unsigned.
 pub fn sns_notification(message: &str) -> Value {
@@ -117,7 +126,7 @@ pub fn sns_notification(message: &str) -> Value {
         "TopicArn": SNS_TOPIC,
         "Subject": "Amazon SES Email Receipt Notification",
         "Message": message,
-        "Timestamp": "2026-12-08T12:00:00.000Z",
+        "Timestamp": SNS_TIMESTAMP,
         "UnsubscribeURL": "https://sns.us-east-1.amazonaws.com/?Action=Unsubscribe&SubscriptionArn=arn",
     })
 }
@@ -131,7 +140,7 @@ pub fn sns_subscription_confirmation() -> Value {
         "TopicArn": SNS_TOPIC,
         "Message": "You have chosen to subscribe to the topic arn:aws:sns:us-east-1:123456789012:inbound.\nTo confirm the subscription, visit the SubscribeURL included in this message.",
         "SubscribeURL": "https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&TopicArn=arn:aws:sns:us-east-1:123456789012:inbound&Token=test-subscription-token",
-        "Timestamp": "2026-12-08T12:00:00.000Z",
+        "Timestamp": SNS_TIMESTAMP,
     })
 }
 

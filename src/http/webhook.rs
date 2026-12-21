@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::fmt::Write as _;
 
 use laravel::axum::body::{Bytes, to_bytes};
 use laravel::axum::extract::Request;
 use laravel::axum::http::{HeaderMap, header};
 use laravel::config::Section;
 use laravel::routing::Params;
+use ring::digest;
 use serde::de::DeserializeOwned;
 
 use crate::drivers::{local, mailgun, postmark, resend, sendgrid, ses};
@@ -45,12 +47,13 @@ pub async fn webhook(
         _ => return Err(laravel::abort(404)),
     };
     if let Some(email) = email {
-        tracing::info!(
-            driver,
-            message_id = email.message_id,
-            from = email.from.as_ref().map(|from| from.email.as_str()),
-            "Received an inbound email"
-        );
+        // Nothing that names the sender or the recipients goes to the log, which reaches error
+        // trackers too. The Message-ID's hash still ties the line to the email.
+        let message_id_sha256 = email
+            .message_id
+            .as_ref()
+            .map(|id| hex(digest::digest(&digest::SHA256, id.as_bytes()).as_ref()));
+        tracing::info!(driver, message_id_sha256, "Received an inbound email");
         crate::receive(email).await?;
     }
 
@@ -165,6 +168,14 @@ impl Form {
 pub(crate) fn mime(raw: &[u8]) -> laravel::Result<InboundEmail> {
     InboundEmail::from_mime(raw)
         .ok_or_else(|| laravel::abort_with(400, "The email isn't a MIME message."))
+}
+
+/// Bytes in lowercase hex.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut hex, byte| {
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    })
 }
 
 fn bad_form(error: multer::Error) -> laravel::Error {

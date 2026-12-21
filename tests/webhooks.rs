@@ -430,7 +430,10 @@ fn ses_notification(content: &str) -> String {
     .to_string()
 }
 
-fn fake_sns() -> client::HttpFake {
+/// Fakes SNS's certificate and subscription URL, and moves the clock to when SNS sent the test
+/// messages.
+fn fake_sns(app: &Application) -> client::HttpFake {
+    app.travel_to(sns_sent_at(0));
     client::fake()
         .with(
             "sns.us-east-1.amazonaws.com/SimpleNotificationService-*",
@@ -457,7 +460,7 @@ async fn post_sns(app: &Application, message: &Value) -> TestResponse {
 #[laravel::test]
 async fn ses_notifications_signed_with_either_version_carry_the_message() {
     with_app(&[("MAILBOX_SES_TOPIC_ARN", SNS_TOPIC)], async |app| {
-        let http = fake_sns();
+        let http = fake_sns(app);
 
         for version in ["1", "2"] {
             let message = sns_sign(sns_notification(&ses_notification(EMAIL)), version);
@@ -475,7 +478,7 @@ async fn ses_notifications_signed_with_either_version_carry_the_message() {
 #[laravel::test]
 async fn ses_refuses_messages_it_cannot_verify() {
     with_app(&[("MAILBOX_SES_TOPIC_ARN", SNS_TOPIC)], async |app| {
-        let _http = fake_sns();
+        let _http = fake_sns(app);
         let signed = sns_sign(sns_notification(&ses_notification(EMAIL)), "2");
 
         let mut tampered = signed.clone();
@@ -503,9 +506,45 @@ async fn ses_refuses_messages_it_cannot_verify() {
 }
 
 #[laravel::test]
+async fn ses_refuses_a_notification_posted_after_its_tolerance() {
+    with_app(&[("MAILBOX_SES_TOPIC_ARN", SNS_TOPIC)], async |app| {
+        let _http = fake_sns(app);
+        let message = sns_sign(sns_notification(&ses_notification(EMAIL)), "2");
+
+        // SNS retries for up to an hour, with the timestamp it signed.
+        app.travel_to(sns_sent_at(3600));
+        post_sns(app, &message).await.assert_ok();
+        assert_received_fixture(app).await;
+
+        // Anyone who kept the notification could post it again, as often as they like.
+        app.travel_to(sns_sent_at(3601));
+        post_sns(app, &message).await.assert_status(403);
+        assert!(inbox(app).await.is_empty());
+    })
+    .await;
+
+    let envs = [
+        ("MAILBOX_SES_TOPIC_ARN", SNS_TOPIC),
+        ("MAILBOX_SES_TOLERANCE", "86400"),
+    ];
+    with_app(&envs, async |app| {
+        let _http = fake_sns(app);
+        app.travel_to(sns_sent_at(86400));
+        post_sns(
+            app,
+            &sns_sign(sns_notification(&ses_notification(EMAIL)), "1"),
+        )
+        .await
+        .assert_ok();
+        assert_received_fixture(app).await;
+    })
+    .await;
+}
+
+#[laravel::test]
 async fn ses_confirms_a_verified_subscription() {
     with_app(&[("MAILBOX_SES_TOPIC_ARN", SNS_TOPIC)], async |app| {
-        let http = fake_sns();
+        let http = fake_sns(app);
 
         let confirmation = sns_sign(sns_subscription_confirmation(), "1");
         post_sns(app, &confirmation).await.assert_ok();
@@ -531,7 +570,7 @@ async fn ses_reads_an_s3_actions_message_from_its_disk() {
         ("MAILBOX_SES_DISK", "local"),
     ];
     with_app(&envs, async |app| {
-        let _http = fake_sns();
+        let _http = fake_sns(app);
         let disk = storage::fake("local").unwrap();
         disk.put("emails/o3vrnil0e2ic28trm7dfhrc2v0clambda4nbp0g1", EMAIL)
             .await
@@ -604,7 +643,7 @@ async fn ses_routes_a_forwarded_email_by_its_envelope_with_the_receipts_verdicts
         ("FAMILIES_DOMAIN", "housebell.app"),
     ]);
     app.scope(async || {
-        let _http = fake_sns();
+        let _http = fake_sns(&app);
         let mut received: Value =
             serde_json::from_str(include_str!("fixtures/ses-received.json")).unwrap();
         received["content"] = json!(STANDARD.encode(FORWARDED));
@@ -636,6 +675,10 @@ async fn ses_routes_a_forwarded_email_by_its_envelope_with_the_receipts_verdicts
         );
         assert!(email.passes_spam_check() && email.passes_virus_check());
         assert!(email.passes_dmarc_check());
+        assert_eq!(
+            email.ses_message_id.as_deref(),
+            Some("4kq1v3l2c8d0qg6m0t9fh1i5o2s7u8r3e6abcdg1")
+        );
 
         // Without the signed receipt, SES's headers in the message give no verdicts, and without
         // an envelope the `To` address is the one left to match.
@@ -649,6 +692,7 @@ async fn ses_routes_a_forwarded_email_by_its_envelope_with_the_receipts_verdicts
             (email.verdicts.as_ref(), email.passes_spam_check()),
             (None, false)
         );
+        assert_eq!(email.ses_message_id, None);
         assert_eq!(slug, "jones");
     })
     .await;

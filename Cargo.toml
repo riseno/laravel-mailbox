@@ -45,3 +45,5 @@ url = "2"
 # The storage tests keep the emails in SQLite.
 laravel = { package = "laravel-rust", version = "=0.4.0", default-features = false, features = ["database-sqlite"] }
 tokio = { version = "1", features = ["macros", "rt"] }
+# Records what the webhook logs. It's already in laravel-rust's dependency tree.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }

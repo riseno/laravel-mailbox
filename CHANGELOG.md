@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Security:** the `info` line for each received email named its `Message-ID` and the sender's address, so senders' addresses reached the application's logs and its error tracker's breadcrumbs. It now names the driver and `message_id_sha256`, the SHA-256 of the `Message-ID`. No other line the crate logs names an address, a subject, a body or an attachment, and the examples no longer log the sender, the subject or an attachment's name.
+- **Security:** the `ses` driver accepted a signed SNS notification of any age, as often as it was posted, so anyone who kept one could have its email handled again. It now refuses, with `403`, a message whose SNS `Timestamp` is more than `MAILBOX_SES_TOLERANCE` seconds from now (`MailboxConfig::ses_tolerance`), an hour by default, which covers SNS's longest retries.
+- `InboundEmail::ses_message_id`: SES's `mail.messageId`, from the signed notification. Only the `ses` driver sets it. It stays the same when a notification is posted again, so an app can skip an email it already handled, even one without a `Message-ID`; the README's "Duplicate emails" shows how. Jobs that 0.3.2 queued still run, with `None`. An exhaustive `InboundEmail { .. }` literal or pattern without `..` needs the new field.
+
 ## 0.3.2
 
 Released on 2026-12-21.

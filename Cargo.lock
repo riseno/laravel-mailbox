@@ -1492,6 +1492,7 @@ dependencies = [
  "subtle",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "url",
 ]
 

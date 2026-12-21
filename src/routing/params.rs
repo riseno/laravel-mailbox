@@ -14,7 +14,7 @@ use serde::forward_to_deserialize_any;
 ///
 /// // For `mailbox.subject("Order {id}", order)`...
 /// async fn order(email: InboundEmail, Params(id): Params<u64>) {
-///     tracing::info!(id, subject = ?email.subject, "An email about an order");
+///     tracing::info!(id, attachments = email.attachments.len(), "An email about an order");
 /// }
 ///
 /// // For `mailbox.to("{user}+{tag}@example.com", tagged)`...
