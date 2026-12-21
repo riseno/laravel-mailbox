@@ -25,3 +25,6 @@ jobs:
       # The SNS tests sign with the `openssl` command, which the runner has.
       - run: cargo test
       - run: cargo test --all-features
+      # The Cloudflare Email Worker, with the runner's Node.
+      - run: npm test
+        working-directory: cloudflare

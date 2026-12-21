@@ -58,9 +58,10 @@ pub struct InboundEmail {
     /// The message as the provider received it, when the provider sends it.
     #[serde(with = "base64_bytes::option")]
     pub raw: Option<Vec<u8>>,
-    /// The spam, virus and authentication verdicts from Amazon SES's signed notification. Other
-    /// providers give none, and none are read from the message's headers, which a sender can
-    /// write.
+    /// The spam, virus and authentication verdicts from Amazon SES's signed notification, or the
+    /// SPF, DKIM and DMARC results that Cloudflare Email Routing prepends to a message, in its
+    /// first `Authentication-Results` field. Other providers give none, and none are read from a
+    /// header that a sender can write.
     pub verdicts: Option<Verdicts>,
     /// The ID Amazon SES gave the email, `mail.messageId` in its signed notification. Every SES
     /// email has one, even one without a `Message-ID`, and it stays the same when the
@@ -71,9 +72,15 @@ pub struct InboundEmail {
     /// it, with [`with_fetched_from`](Self::with_fetched_from), and it is never read from the
     /// message, so a sender can't write it. Webhook mail leaves it `None`.
     pub fetched_from: Option<String>,
+    /// The ID that the Cloudflare Email Worker gave this delivery, a UUID it signs with the email.
+    /// A post sent again has the same ID, so it's a key to skip an email already handled when it
+    /// has no `Message-ID`. A sending server that retries after a temporary failure makes a new
+    /// delivery, with a new ID. Only the `cloudflare` driver sets it.
+    pub cloudflare_delivery_id: Option<String>,
 }
 
-/// The checks Amazon SES ran on a received email, from its receipt.
+/// The checks Amazon SES ran on a received email, from its receipt, or the SPF, DKIM and DMARC
+/// checks Cloudflare Email Routing ran.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Verdicts {
     pub spam: Option<Verdict>,
@@ -81,11 +88,14 @@ pub struct Verdicts {
     pub spf: Option<Verdict>,
     pub dkim: Option<Verdict>,
     pub dmarc: Option<Verdict>,
-    /// What the sender's domain asks for mail that fails DMARC. SES gives it only then.
+    /// What the sender's domain asks for mail that fails DMARC. SES gives it only then, and
+    /// Cloudflare never does.
     pub dmarc_policy: Option<DmarcPolicy>,
 }
 
-/// One of SES's verdicts, named as SES sends them, such as `PROCESSING_FAILED`.
+/// One of SES's verdicts, named as SES sends them, such as `PROCESSING_FAILED`. The `cloudflare`
+/// driver reads `pass` as `Pass`, `fail` and `policy` as `Fail`, `softfail`, `neutral` and `none`
+/// as `Gray`, and `temperror` and `permerror` as `ProcessingFailed`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 #[non_exhaustive]
@@ -181,6 +191,7 @@ impl InboundEmail {
             verdicts: None,
             ses_message_id: None,
             fetched_from: None,
+            cloudflare_delivery_id: None,
         })
     }
 
@@ -205,6 +216,7 @@ impl InboundEmail {
 
     /// Whether SES's spam scan passed the email. It's `false` when SES found spam, couldn't
     /// tell or didn't scan, and when the provider gives no [`verdicts`](Self::verdicts).
+    /// Cloudflare doesn't scan, so it's always `false` for the `cloudflare` driver.
     pub fn passes_spam_check(&self) -> bool {
         self.passes(|verdicts| verdicts.spam)
     }
@@ -214,18 +226,19 @@ impl InboundEmail {
         self.passes(|verdicts| verdicts.virus)
     }
 
-    /// Whether the email passed SES's SPF check.
+    /// Whether the email passed SES's or Cloudflare's SPF check.
     pub fn passes_spf_check(&self) -> bool {
         self.passes(|verdicts| verdicts.spf)
     }
 
-    /// Whether the email passed SES's DKIM check.
+    /// Whether the email passed SES's or Cloudflare's DKIM check. For Cloudflare, one of the
+    /// email's signatures verified, whatever its domain; DMARC checks that it's the sender's.
     pub fn passes_dkim_check(&self) -> bool {
         self.passes(|verdicts| verdicts.dkim)
     }
 
-    /// Whether the email passed SES's DMARC check. It's `false` for a domain without DMARC,
-    /// which SES calls `GRAY`.
+    /// Whether the email passed SES's or Cloudflare's DMARC check. It's `false` for a domain
+    /// without DMARC, which SES calls `GRAY`.
     pub fn passes_dmarc_check(&self) -> bool {
         self.passes(|verdicts| verdicts.dmarc)
     }

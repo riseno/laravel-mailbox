@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The `cloudflare` driver, for Cloudflare Email Routing. Email Routing hands each email to a Worker, so the crate has one, `cloudflare/worker.js` with a `wrangler.toml`, which posts the raw message to `/laravel-mailbox/cloudflare` with its envelope, a timestamp and a UUID, signed with HMAC-SHA256 and the secret in `MAILBOX_CLOUDFLARE_SECRET` (`MailboxConfig::cloudflare_secret`). The driver refuses, with `403`, a post it can't verify or one signed more than `MAILBOX_CLOUDFLARE_TOLERANCE` seconds from now (`cloudflare_tolerance`), five minutes by default, and, with `413`, a message over `MAILBOX_CLOUDFLARE_MAX_SIZE` bytes (`cloudflare_max_size`), 25 MiB by default, before parsing it. The Worker bounces an email the app answers with `413` or `422`, and leaves any other failure or no answer to the sender's server to retry. The README's "Cloudflare Email Routing" has the setup.
+- The envelope recipient fills `recipients`, one for each post, and `verdicts` gets Cloudflare's SPF, DKIM and DMARC results from the message's first `Authentication-Results` field, only when its `authserv-id` is `mx.cloudflare.net`. A field a sender wrote below it is never read. Cloudflare doesn't scan for spam or viruses, so `spam` and `virus` are `None`.
+- `InboundEmail::cloudflare_delivery_id`: the Worker's UUID for the post, the same when a post is sent again. Only the `cloudflare` driver sets it. Jobs that 0.3.3 queued still run, with `None`. An exhaustive `InboundEmail { .. }` literal or pattern without `..` needs the new field.
+- The README's dedupe key now includes the recipient, since `cloudflare` gets an email once for each of your addresses.
+
 ## 0.3.3
 
 Released on 2026-12-21.

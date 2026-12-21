@@ -51,6 +51,18 @@ pub struct MailboxConfig {
     /// The API key that fetches each received email.
     #[env("MAILBOX_RESEND_API_KEY", "RESEND_API_KEY")]
     pub resend_api_key: Option<String>,
+    /// The secret that the Email Worker in `cloudflare/worker.js` signs each email with, set as
+    /// the Worker's `MAILBOX_CLOUDFLARE_SECRET` secret too.
+    #[env("MAILBOX_CLOUDFLARE_SECRET")]
+    pub cloudflare_secret: Option<String>,
+    /// How many seconds from now the Worker may have signed an email, five minutes by default.
+    /// The Worker signs each post as it sends it, and never sends it again.
+    #[env("MAILBOX_CLOUDFLARE_TOLERANCE", default = 300)]
+    pub cloudflare_tolerance: u64,
+    /// The largest message the `cloudflare` webhook takes, in bytes, 25 MiB by default, the most
+    /// Email Routing receives. A larger one gets `413`, and the Worker bounces it.
+    #[env("MAILBOX_CLOUDFLARE_MAX_SIZE", default = 26214400)]
+    pub cloudflare_max_size: u64,
     /// Whether to keep each email in `mailbox_inbound_emails`.
     #[cfg(feature = "database")]
     #[env("MAILBOX_STORE", default = false)]
@@ -85,7 +97,10 @@ impl fmt::Debug for MailboxConfig {
                 "resend_webhook_secret",
                 &secret(&self.resend_webhook_secret),
             )
-            .field("resend_api_key", &secret(&self.resend_api_key));
+            .field("resend_api_key", &secret(&self.resend_api_key))
+            .field("cloudflare_secret", &secret(&self.cloudflare_secret))
+            .field("cloudflare_tolerance", &self.cloudflare_tolerance)
+            .field("cloudflare_max_size", &self.cloudflare_max_size);
         #[cfg(feature = "database")]
         debug
             .field("store", &self.store)
@@ -110,6 +125,7 @@ mod tests {
                 "arn:aws:sns:us-east-1:1:a,arn:aws:sns:us-east-1:1:b",
             ),
             ("RESEND_API_KEY", "re_123"),
+            ("MAILBOX_CLOUDFLARE_SECRET", "cf-secret"),
         ]);
         let config = MailboxConfig::from_env(&env);
 
@@ -124,12 +140,18 @@ mod tests {
             ),
             (86400, 259200, 3600)
         );
+        assert_eq!(
+            (config.cloudflare_tolerance, config.cloudflare_max_size),
+            (300, 25 * 1024 * 1024)
+        );
         assert_eq!(config.resend_api_key.as_deref(), Some("re_123"));
         assert_eq!(config.http_token, None);
 
         let debug = format!("{config:?}");
         assert!(
-            !debug.contains("key-mailgun") && !debug.contains("re_123"),
+            !debug.contains("key-mailgun")
+                && !debug.contains("re_123")
+                && !debug.contains("cf-secret"),
             "{debug}"
         );
     }

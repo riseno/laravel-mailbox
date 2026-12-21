@@ -1,0 +1,11 @@
+# Set the secret with `npx wrangler secret put MAILBOX_CLOUDFLARE_SECRET`, then deploy with
+# `npx wrangler deploy`, from this folder.
+name = "laravel-mailbox"
+main = "worker.js"
+compatibility_date = "2026-12-21"
+# The Email Routing rules that send mail to this Worker, made on deploy: `*@` a domain is its
+# catch-all rule, and an address is a rule of its own.
+addresses = ["*@your-app.com"]
+
+[vars]
+WEBHOOK_URL = "https://your-app.com/laravel-mailbox/cloudflare"

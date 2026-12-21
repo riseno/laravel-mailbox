@@ -1,3 +1,4 @@
+pub(crate) mod cloudflare;
 pub(crate) mod local;
 pub(crate) mod mailgun;
 pub(crate) mod postmark;

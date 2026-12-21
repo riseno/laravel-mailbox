@@ -1,7 +1,8 @@
 //! Receives inbound email in Laravel Rust, as beyondcode/laravel-mailbox does for PHP.
 //!
 //! [`MailboxServiceProvider`] registers a webhook, `POST /laravel-mailbox/{driver}`, for Mailgun,
-//! Postmark, Amazon SES, SendGrid and Resend, and a `local` one for development. Each checks the
+//! Postmark, Amazon SES, SendGrid, Resend and Cloudflare Email Routing, whose Email Worker is in
+//! the crate's `cloudflare` folder, and a `local` one for development. Each checks the
 //! provider's signature, or the credentials in its URL, and parses the email into an
 //! [`InboundEmail`]. The [`Mailbox`] routes send it to the handlers whose `from`, `to`, `cc` or
 //! `subject` pattern it matches, such as `{user}@example.com`, with the pattern's [`Params`], and

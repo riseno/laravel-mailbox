@@ -284,7 +284,14 @@ async fn mailgun_refuses_a_post_signed_outside_its_tolerance() {
 async fn a_provider_without_its_secret_has_no_webhook() {
     with_app(&[], async |app| {
         for driver in [
-            "mailgun", "postmark", "sendgrid", "ses", "resend", "local", "unknown",
+            "mailgun",
+            "postmark",
+            "sendgrid",
+            "ses",
+            "resend",
+            "cloudflare",
+            "local",
+            "unknown",
         ] {
             app.post(format!("/laravel-mailbox/{driver}"))
                 .body(EMAIL)
@@ -791,6 +798,160 @@ async fn ses_routes_a_forwarded_email_by_its_envelope_with_the_receipts_verdicts
         );
         assert_eq!(email.ses_message_id, None);
         assert_eq!(slug, "jones");
+    })
+    .await;
+}
+
+const CLOUDFLARE: &str = include_str!("fixtures/cloudflare.eml");
+
+async fn post_cloudflare(app: &Application, body: &str, to: &str, timestamp: i64) -> TestResponse {
+    let mut request = app
+        .post("/laravel-mailbox/cloudflare")
+        .header("content-type", "message/rfc822");
+    for (name, value) in cloudflare_headers(body.as_bytes(), to, timestamp) {
+        request = request.header(name, value);
+    }
+    request.body(body.to_owned()).await
+}
+
+#[laravel::test]
+async fn cloudflare_routes_an_email_by_its_envelope_with_cloudflares_checks() {
+    let app = families(&[
+        ("MAILBOX_CLOUDFLARE_SECRET", CLOUDFLARE_SECRET),
+        ("APP_ENV", "local"),
+        ("FAMILIES_DOMAIN", "housebell.app"),
+    ]);
+    app.scope(async || {
+        app.travel_to(Timestamp::from_second(NOW).unwrap());
+
+        post_cloudflare(&app, CLOUDFLARE, "smith@housebell.app", NOW)
+            .await
+            .assert_ok();
+
+        // Gmail forwarded the Smiths' copy. Its headers name the Joneses, and the envelope the
+        // Smiths.
+        let (route, slug, email) = inbox(&app).await.remove(0);
+        assert_eq!((route, slug.as_str()), ("family", "smith"));
+        assert_eq!(email.recipients, ["smith@housebell.app"]);
+        assert_eq!(email.raw.as_deref(), Some(CLOUDFLARE.as_bytes()));
+        assert_eq!(
+            email.verdicts,
+            Some(Verdicts {
+                spf: Some(Verdict::Pass),
+                dkim: Some(Verdict::Pass),
+                dmarc: Some(Verdict::Pass),
+                ..Verdicts::default()
+            })
+        );
+        assert!(email.passes_dmarc_check());
+        // Cloudflare scans for neither.
+        assert!(!email.passes_spam_check() && !email.passes_virus_check());
+        assert_eq!(
+            email.cloudflare_delivery_id.as_deref(),
+            Some("6f1c2a7e-3b4d-4e5f-8a9b-0c1d2e3f4a5b")
+        );
+        assert_eq!(email.ses_message_id, None);
+
+        // A sender's field below Cloudflare's doesn't count, whatever it says.
+        let spoofed = CLOUDFLARE
+            .replace("dmarc=pass header.from=school.example policy.dmarc=none", "dmarc=fail header.from=school.example")
+            .replace("From: Ms Taylor", "Authentication-Results: mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass\nFrom: Ms Taylor");
+        post_cloudflare(&app, &spoofed, "smith@housebell.app", NOW)
+            .await
+            .assert_ok();
+        let (_, _, email) = inbox(&app).await.remove(0);
+        assert_eq!(email.verdicts.unwrap().dmarc, Some(Verdict::Fail));
+
+        // Without the Worker's signature, Cloudflare's field gives no verdicts, and without an
+        // envelope the `To` address is the one left to match.
+        app.post("/laravel-mailbox/local")
+            .body(CLOUDFLARE)
+            .await
+            .assert_ok();
+        let (_, slug, email) = inbox(&app).await.remove(0);
+        assert_eq!((email.verdicts, email.cloudflare_delivery_id), (None, None));
+        assert_eq!(slug, "jones");
+    })
+    .await;
+}
+
+#[laravel::test]
+async fn cloudflare_refuses_a_post_it_cannot_verify() {
+    with_app(
+        &[("MAILBOX_CLOUDFLARE_SECRET", CLOUDFLARE_SECRET)],
+        async |app| {
+            app.travel_to(Timestamp::from_second(NOW).unwrap());
+
+            // Signed for one body, sent with another.
+            let mut request = app.post("/laravel-mailbox/cloudflare");
+            for (name, value) in cloudflare_headers(EMAIL.as_bytes(), "orders@shop.example", NOW) {
+                request = request.header(name, value);
+            }
+            request
+                .body(EMAIL.replace("Please find the receipt", "Please pay the invoice"))
+                .await
+                .assert_status(403);
+            app.post("/laravel-mailbox/cloudflare")
+                .body(EMAIL)
+                .await
+                .assert_status(403);
+
+            // Sent again within the tolerance, a post keeps its delivery ID, which the app's
+            // dedupe catches. Later, it's refused.
+            for _ in 0..2 {
+                post_cloudflare(app, EMAIL, "orders@shop.example", NOW - 300)
+                    .await
+                    .assert_ok();
+            }
+            let received = inbox(app).await;
+            assert_eq!(received.len(), 2);
+            assert_eq!(
+                received[0].2.cloudflare_delivery_id,
+                received[1].2.cloudflare_delivery_id
+            );
+            for timestamp in [NOW - 301, NOW + 301] {
+                post_cloudflare(app, EMAIL, "orders@shop.example", timestamp)
+                    .await
+                    .assert_status(403);
+            }
+            assert!(inbox(app).await.is_empty());
+        },
+    )
+    .await;
+
+    let envs = [
+        ("MAILBOX_CLOUDFLARE_SECRET", CLOUDFLARE_SECRET),
+        ("MAILBOX_CLOUDFLARE_TOLERANCE", "60"),
+    ];
+    with_app(&envs, async |app| {
+        app.travel_to(Timestamp::from_second(NOW + 61).unwrap());
+        post_cloudflare(app, EMAIL, "orders@shop.example", NOW)
+            .await
+            .assert_status(403);
+    })
+    .await;
+}
+
+#[laravel::test]
+async fn cloudflare_refuses_an_email_over_its_size_limit() {
+    let limit = EMAIL.len().to_string();
+    let envs = [
+        ("MAILBOX_CLOUDFLARE_SECRET", CLOUDFLARE_SECRET),
+        ("MAILBOX_CLOUDFLARE_MAX_SIZE", limit.as_str()),
+    ];
+    with_app(&envs, async |app| {
+        app.travel_to(Timestamp::from_second(NOW).unwrap());
+
+        post_cloudflare(app, EMAIL, "orders@shop.example", NOW)
+            .await
+            .assert_ok();
+        assert_received_fixture(app).await;
+
+        let larger = format!("{EMAIL}\n");
+        post_cloudflare(app, &larger, "orders@shop.example", NOW)
+            .await
+            .assert_status(413);
+        assert!(inbox(app).await.is_empty());
     })
     .await;
 }

@@ -10,7 +10,7 @@ use laravel::routing::Params;
 use ring::digest;
 use serde::de::DeserializeOwned;
 
-use crate::drivers::{local, mailgun, postmark, resend, sendgrid, ses};
+use crate::drivers::{cloudflare, local, mailgun, postmark, resend, sendgrid, ses};
 use crate::{Address, Attachment, InboundEmail, MailboxConfig};
 
 /// The largest webhook body, and the largest message read from an SES bucket. It leaves room for
@@ -43,6 +43,7 @@ pub async fn webhook(
         "sendgrid" => Some(sendgrid::receive(&config, &webhook).await?),
         "ses" => ses::receive(&config, &webhook).await?,
         "resend" => resend::receive(&config, &webhook).await?,
+        "cloudflare" => Some(cloudflare::receive(&config, &webhook)?),
         "local" => Some(local::receive(&webhook)?),
         _ => return Err(laravel::abort(404)),
     };

@@ -24,10 +24,12 @@ pub fn mailgun_signature(timestamp: &str, token: &str) -> String {
         &hmac::Key::new(hmac::HMAC_SHA256, MAILGUN_KEY.as_bytes()),
         format!("{timestamp}{token}").as_bytes(),
     );
-    tag.as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex(tag.as_ref())
+}
+
+/// Bytes in lowercase hex.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// TEST ONLY: a Resend webhook's signing secret, in Svix's format.
@@ -58,6 +60,39 @@ pub fn svix_headers(body: &[u8], timestamp: i64) -> [(&'static str, String); 3] 
             "svix-signature",
             format!("v1,bm90IHRoaXMgb25l v1,{signature}"),
         ),
+    ]
+}
+
+/// TEST ONLY: the secret the Cloudflare Email Worker and the application share.
+pub const CLOUDFLARE_SECRET: &str = "test-only-cloudflare-secret";
+
+/// The headers the Email Worker in `cloudflare/worker.js` sends with `body`, delivered from
+/// `ada@example.com` to `to` and signed at `timestamp`: its HMAC-SHA256 of the timestamp, the
+/// delivery's ID, the percent-encoded envelope and the body's hex SHA-256, one per line.
+pub fn cloudflare_headers(body: &[u8], to: &str, timestamp: i64) -> [(&'static str, String); 5] {
+    // For letters, digits, `.`, `+` and `@`, the same as the Worker's `encodeURIComponent`.
+    let encode = |address: &str| -> String {
+        url::form_urlencoded::byte_serialize(address.as_bytes()).collect()
+    };
+    let fields = [
+        timestamp.to_string(),
+        "6f1c2a7e-3b4d-4e5f-8a9b-0c1d2e3f4a5b".to_owned(),
+        encode("ada@example.com"),
+        encode(to),
+    ];
+    let body_sha256 = hex(ring::digest::digest(&ring::digest::SHA256, body).as_ref());
+    let signature = hmac::sign(
+        &hmac::Key::new(hmac::HMAC_SHA256, CLOUDFLARE_SECRET.as_bytes()),
+        format!("{}\n{body_sha256}", fields.join("\n")).as_bytes(),
+    );
+    let [timestamp, id, from, to] = fields;
+
+    [
+        ("x-mailbox-timestamp", timestamp),
+        ("x-mailbox-id", id),
+        ("x-mailbox-from", from),
+        ("x-mailbox-to", to),
+        ("x-mailbox-signature", hex(signature.as_ref())),
     ]
 }
 

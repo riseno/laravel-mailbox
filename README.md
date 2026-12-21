@@ -1,6 +1,6 @@
 # laravel-mailbox
 
-Receive inbound email from Mailgun, Postmark, Amazon SES, SendGrid and Resend in [Laravel Rust](https://laravel.com/rust), and route it to your handlers.
+Receive inbound email from Mailgun, Postmark, Amazon SES, SendGrid, Resend and Cloudflare Email Routing in [Laravel Rust](https://laravel.com/rust), and route it to your handlers.
 
 ## Why
 
@@ -39,6 +39,7 @@ async fn reply(email: InboundEmail, Params((team, ticket)): Params<(String, u64)
 // Read them
 email.header("X-Spam-Score");
 email.passes_spam_check(); // SES's signed verdict
+email.passes_dmarc_check(); // SES's or Cloudflare's
 let InboundEmail { from, to, cc, subject, text, html, attachments, .. } = email;
 InboundEmail::from_mime(raw); // parses a saved message
 
@@ -46,7 +47,7 @@ InboundEmail::from_mime(raw); // parses a saved message
 laravel_mailbox::receive(email).await?;
 ```
 
-Each provider posts to `POST /laravel-mailbox/{driver}`, where `driver` is `mailgun`, `postmark`, `ses`, `sendgrid`, `resend` or `local`. Every type, config key, response and column is in the [reference](docs/api.md).
+Each provider posts to `POST /laravel-mailbox/{driver}`, where `driver` is `mailgun`, `postmark`, `ses`, `sendgrid`, `resend`, `cloudflare` or `local`. Every type, config key, response and column is in the [reference](docs/api.md).
 
 ## Contents
 
@@ -55,9 +56,10 @@ Each provider posts to `POST /laravel-mailbox/{driver}`, where `driver` is `mail
 - [Forwarded emails](#forwarded-emails)
 - [Write a handler](#write-a-handler)
 - [Read the email](#read-the-email)
-- [SES verdicts](#ses-verdicts)
+- [Verdicts](#verdicts)
 - [Duplicate emails](#duplicate-emails)
 - [Connect a provider](#connect-a-provider)
+- [Cloudflare Email Routing](#cloudflare-email-routing)
 - [Develop locally](#develop-locally)
 - [Test your mailboxes](#test-your-mailboxes)
 - [Store emails](#store-emails)
@@ -161,9 +163,9 @@ for attachment in &email.attachments {
 
 Raw messages are parsed with [mail-parser](https://crates.io/crates/mail-parser), including the Chinese, Japanese and Korean character sets, and `InboundEmail::from_mime(bytes)` parses one yourself. The [reference](docs/api.md#the-email) lists every field.
 
-## SES verdicts
+## Verdicts
 
-Amazon SES checks each email for spam and viruses, and checks its SPF, DKIM and DMARC. The `ses` driver keeps the verdicts from SES's signed notification in `email.verdicts`.
+Amazon SES checks each email for spam and viruses, and checks its SPF, DKIM and DMARC. The `ses` driver keeps the verdicts from SES's signed notification in `email.verdicts`. Cloudflare Email Routing checks SPF, DKIM and DMARC but doesn't scan for spam or viruses, and the `cloudflare` driver keeps its results.
 
 ```rust
 use laravel_mailbox::{DmarcPolicy, InboundEmail, Verdict};
@@ -180,7 +182,10 @@ async fn family(email: InboundEmail) {
 ```
 
 - `passes_spam_check`, `passes_virus_check`, `passes_spf_check`, `passes_dkim_check` and `passes_dmarc_check` are `true` only for SES's `PASS`. `GRAY`, which means SES couldn't tell, `PROCESSING_FAILED` and `DISABLED` don't pass.
-- The other drivers leave `verdicts` as `None`, so every check is `false`. The verdicts are never read from the message's headers, such as `X-SES-Spam-Verdict`, which a sender can write.
+- For `cloudflare`, `spam` and `virus` are always `None`, so `passes_spam_check` and `passes_virus_check` are always `false`. Don't drop Cloudflare mail on them, as the example above would.
+- Cloudflare's results come from the message's first `Authentication-Results` field, which Cloudflare prepends, and only when its `authserv-id` is `mx.cloudflare.net`, as Cloudflare advises. A sender can write such a field too, but only below Cloudflare's, so the later ones are never read. Without that first field, `verdicts` is `None`. `pass` reads as `PASS`, `fail` and `policy` as `FAIL`, `softfail`, `neutral` and `none` as `GRAY`, and `temperror` and `permerror` as `PROCESSING_FAILED`.
+- DKIM passes when one of the email's signatures verified, whatever its domain, and SPF is the `MAIL FROM` check when Cloudflare reports one. DMARC is the check that the sender's domain is the `From` domain.
+- The other drivers leave `verdicts` as `None`, so every check is `false`. The verdicts are never read from headers a sender can write, such as `X-SES-Spam-Verdict`.
 - A status SES adds later is read as `None` rather than refusing the email.
 
 ## Duplicate emails
@@ -188,12 +193,19 @@ async fn family(email: InboundEmail) {
 A handler can get the same email twice: a provider posts it again when your webhook fails or is slow to answer, and SNS delivers at least once. Skip an email you already handled, by a key:
 
 ```rust
-let key = email.ses_message_id.as_deref().or(email.message_id.as_deref());
+let id = email
+    .ses_message_id
+    .as_deref()
+    .or(email.message_id.as_deref())
+    .or(email.cloudflare_delivery_id.as_deref());
+let key = (email.recipients.first(), id);
 ```
 
 - `ses_message_id` is the ID SES gave the email, from its signed notification. Every SES email has one, even one without a `Message-ID`, and it comes first because SES assigns it, while a sender writes its own `Message-ID`. The other drivers leave it `None`.
+- The recipient is in the key because the `cloudflare` driver gets an email once for each of your addresses it was sent to, with the same `Message-ID`, as Cloudflare advises.
+- `cloudflare_delivery_id` is the ID the Worker gave one post. A post sent again has the same one, but when the sending server retries after a temporary failure, the Worker makes a new delivery with a new ID. So it's the key only for an email without a `Message-ID`.
 - Write the key in the same transaction as the handler's work, in a column with a unique index, and return early when it's already there. Writing it first, as with `cache::add`, would skip the provider's retry when the handler then fails, and the email would be lost.
-- The `ses`, `mailgun` and `sendgrid` drivers refuse a post signed longer ago than their tolerance (`MAILBOX_SES_TOLERANCE`, `MAILBOX_MAILGUN_TOLERANCE` and `MAILBOX_SENDGRID_TOLERANCE`), so a kept one can't be sent again later. Within that window, only the key catches it, and so it does for Postmark and for SendGrid without a security policy, which sign nothing.
+- The `ses`, `mailgun`, `sendgrid` and `cloudflare` drivers refuse a post signed longer ago than their tolerance (`MAILBOX_SES_TOLERANCE`, `MAILBOX_MAILGUN_TOLERANCE`, `MAILBOX_SENDGRID_TOLERANCE` and `MAILBOX_CLOUDFLARE_TOLERANCE`), so a kept one can't be sent again later. Within that window, only the key catches it, and so it does for Postmark and for SendGrid without a security policy, which sign nothing.
 
 ## Connect a provider
 
@@ -206,6 +218,7 @@ Point the provider at its webhook and set its secret. Until the secret is set, t
 | Amazon SES | `https://your-app.com/laravel-mailbox/ses` | `MAILBOX_SES_TOPIC_ARN` |
 | SendGrid | `https://your-app.com/laravel-mailbox/sendgrid` | `MAILBOX_SENDGRID_VERIFICATION_KEY`, Postmark's credentials, or both |
 | Resend | `https://your-app.com/laravel-mailbox/resend` | `MAILBOX_RESEND_WEBHOOK_SECRET` and `RESEND_API_KEY` |
+| Cloudflare Email Routing | `https://your-app.com/laravel-mailbox/cloudflare`, the Worker's `WEBHOOK_URL` | `MAILBOX_CLOUDFLARE_SECRET`, the Worker's secret too. See [Cloudflare Email Routing](#cloudflare-email-routing) |
 
 ```ini
 MAILBOX_MAILGUN_SIGNING_KEY=your-webhook-signing-key
@@ -222,6 +235,45 @@ MAILBOX_MAILGUN_SIGNING_KEY=your-webhook-signing-key
 **Resend.** Turn on receiving for your domain, add a webhook for the `email.received` event at the URL above, and set its signing secret. The webhook carries only the email's metadata, so the email is fetched from Resend's API with `RESEND_API_KEY`, or with `MAILBOX_RESEND_API_KEY` when the mailer's key can't read received emails. Other events are ignored.
 
 The provider registers `POST /laravel-mailbox/{driver}/{token?}` outside the `web` group, so it has no session and no CSRF check: the provider's signature, or the credentials in the URL, take the token's place. `MAILBOX_PATH` changes the prefix. The route reads the body itself, up to 64 MB, so a signature is checked against the exact bytes the provider signed and `TrimStrings` doesn't touch an email's text. The [reference](docs/api.md#provider-checks) has how each request is checked, and every response.
+
+## Cloudflare Email Routing
+
+Email Routing hands each email to a Worker rather than posting it, so the crate has one, with no dependencies: [`cloudflare/worker.js`](cloudflare/worker.js) and [`cloudflare/wrangler.toml`](cloudflare/wrangler.toml). It posts the raw message to `/laravel-mailbox/cloudflare` with the envelope's sender and recipient, a timestamp and a UUID for the delivery, and signs them and the body with HMAC-SHA256, keyed with a secret your app shares.
+
+1. Your domain's DNS has to be on Cloudflare. In the dashboard, open **Compute → Email Service → Email Routing**, select **Onboard Domain** and choose the domain. Email Routing adds three MX records, `route1`, `route2` and `route3.mx.cloudflare.net`, an SPF record, `v=spf1 include:_spf.mx.cloudflare.net ~all`, and a DKIM record at `cf2024-1._domainkey`. It refuses a domain with another provider's MX records, so remove those first, and merge an SPF record you already have.
+2. Make a secret, such as with `openssl rand -hex 32`, and set it as `MAILBOX_CLOUDFLARE_SECRET` in your app.
+3. Copy the `cloudflare` folder, and in its `wrangler.toml`, set `WEBHOOK_URL` to your webhook and `addresses` to the addresses the Worker receives. Then, from that folder:
+
+   ```shell
+   npx wrangler secret put MAILBOX_CLOUDFLARE_SECRET
+   npx wrangler deploy
+   ```
+
+   The deploy makes an Email Routing rule for each address that sends it to the Worker. `*@your-app.com` is the catch-all rule, for every address on the domain without a rule of its own, and `family@your-app.com` is a rule for one address. Or leave `addresses` out and make the rules in **Email Routing → Routing Rules**, with the action **Send to a Worker**.
+
+`WEBHOOK_URL`'s host has to be one your app trusts, `APP_URL`'s host or a subdomain of it, or Laravel's `TrustHosts` answers every post with `400`.
+
+The Worker's answer to Cloudflare depends on your app's:
+
+| Your app answers | The Worker | The sender |
+| --- | --- | --- |
+| `2xx` | Returns | Is told the email was delivered |
+| `413`, when the email is over `MAILBOX_CLOUDFLARE_MAX_SIZE` | Calls `setReject("Message too large")` | Gets a bounce |
+| `422`, such as from a handler that returns `Err(laravel::abort(422))` | Calls `setReject("Message refused")` | Gets a bounce |
+| Anything else, a redirect, nothing within 30 seconds, or a network error | Throws | Gets a temporary failure, and its server retries later |
+
+Cloudflare doesn't queue or retry an email itself: a thrown error becomes a temporary SMTP failure, and the sending server retries on its own schedule, often for days. A wrong or missing secret (`403` or `404`), an untrusted host (`400`) or an app that's down holds the mail rather than bouncing it, and `npx wrangler tail` shows the errors.
+
+The Worker reads each message whole before posting it, since the signature covers the body and goes in a header, which `fetch` sends before the body. That's at most 25 MiB, Email Routing's limit, in a Worker's 128 MB. Reading and hashing 25 MiB took about 20 ms on a laptop, more than the Workers Free plan's 10 ms, so on that plan a large email can fail, and its sender retries, until it bounces. Use Workers Paid for large attachments.
+
+What you get, and what you don't:
+
+- Each post has one envelope recipient, in `recipients`, since Email Routing runs the Worker once for each. An email sent to two of your addresses runs your routes twice, once for each address.
+- `verdicts` has Cloudflare's SPF, DKIM and DMARC results, as [Verdicts](#verdicts) describes. Cloudflare doesn't scan for spam or viruses, so `spam` and `virus` are `None`, and the driver doesn't read the sender's DMARC policy, so `dmarc_policy` is `None` too.
+- Before the Worker runs, Cloudflare rejects mail that fails the sender's DMARC policy, mail that passes neither SPF nor DKIM, and mail from senders on its block lists.
+- `cloudflare_delivery_id` is the Worker's UUID for the post, and `raw` is the message as Cloudflare received it.
+
+To try the Worker locally, put `MAILBOX_CLOUDFLARE_SECRET=...` in a `.dev.vars` file beside it, run `npx wrangler dev --var WEBHOOK_URL:http://localhost:8000/laravel-mailbox/cloudflare` with your app on `APP_ENV=local`, and post a raw message that has a `Message-ID` to `http://localhost:8787/cdn-cgi/local/email?from=you@example.com&to=family@your-app.com`. Locally, the message has no `Authentication-Results` from Cloudflare, so it has no verdicts.
 
 ## Develop locally
 
@@ -306,7 +358,7 @@ A provider's server can't send your CSRF token, so without the exemption every p
 
 ## Testing the crate
 
-`cargo test --all-features` runs the unit tests beside the code and the integration tests in `tests/`: each provider's documented payloads, each signature scheme accepted and refused, the routes and the queue, and storing in SQLite. The signatures come from throwaway keys, apart from the crate's code, and the SNS tests sign with the `openssl` command.
+`cargo test --all-features` runs the unit tests beside the code and the integration tests in `tests/`: each provider's documented payloads, each signature scheme accepted and refused, the routes and the queue, and storing in SQLite. The signatures come from throwaway keys, apart from the crate's code, and the SNS tests sign with the `openssl` command. `npm test` in `cloudflare/` tests the Worker with Node, and a unit test checks that the driver accepts the signature the Worker makes.
 
 ## License
 
