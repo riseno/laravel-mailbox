@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
+
+Released on 2026-12-21.
 
 - `InboundEmail::verdicts`: the `ses` driver keeps the spam, virus, SPF, DKIM and DMARC verdicts and the DMARC policy from SES's signed notification, as `Verdicts`, `Verdict` and `DmarcPolicy`. `passes_spam_check()`, `passes_virus_check()`, `passes_spf_check()`, `passes_dkim_check()` and `passes_dmarc_check()` read them. The other drivers leave `verdicts` as `None`. Jobs that 0.3.0 queued still run, with no verdicts. An exhaustive `InboundEmail { .. }` literal or pattern without `..` needs the new field.
 - `MailboxServiceProvider::with_config(|mailbox, config| ..)`: routes that read the final config, such as `{slug}@` a domain from your own section. `new` is unchanged.
