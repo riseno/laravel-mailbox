@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
+
+Released on 2026-12-21.
 
 - `InboundEmail::fetched_from`: the mailbox that code fetched an email from, such as `sam@icloud.com`, for an app that fetches mail itself rather than receiving a webhook. Set it with `email.with_fetched_from(mailbox)` and read it with `email.fetched_from()`. It is `None` for webhook mail and never read from the message. Jobs that 0.3.1 queued still run, with `None`. An exhaustive `InboundEmail { .. }` literal or pattern without `..` needs the new field.
 
