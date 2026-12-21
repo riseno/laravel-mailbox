@@ -36,7 +36,12 @@ pub(crate) async fn receive(
         ));
     }
     if let Some(key) = key {
-        verify(key, webhook)?;
+        verify(
+            key,
+            webhook,
+            laravel::now().timestamp().as_second(),
+            config.sendgrid_tolerance,
+        )?;
     }
     if auth::configured(config) {
         auth::authorize("sendgrid", config, webhook)?;
@@ -56,8 +61,9 @@ pub(crate) async fn receive(
     Ok(email)
 }
 
-/// Checks the ECDSA signature of the timestamp and the body, as SendGrid sent them.
-fn verify(key: &str, webhook: &Webhook) -> laravel::Result<()> {
+/// Checks the ECDSA signature of the timestamp and the body, as SendGrid sent them, and that the
+/// timestamp is within `tolerance` seconds of `now`.
+fn verify(key: &str, webhook: &Webhook, now: i64, tolerance: u64) -> laravel::Result<()> {
     let spki = STANDARD.decode(key.trim()).ok();
     let point = spki
         .as_deref()
@@ -79,7 +85,19 @@ fn verify(key: &str, webhook: &Webhook) -> laravel::Result<()> {
 
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
         .verify(&signed, &signature)
-        .map_err(|_| rejected("sendgrid", "the signature doesn't match"))
+        .map_err(|_| rejected("sendgrid", "the signature doesn't match"))?;
+
+    let signed_at: i64 = timestamp
+        .parse()
+        .map_err(|_| rejected("sendgrid", "the timestamp isn't a number"))?;
+    if (now - signed_at).unsigned_abs() > tolerance {
+        return Err(rejected(
+            "sendgrid",
+            "the post was signed more than MAILBOX_SENDGRID_TOLERANCE seconds from now",
+        ));
+    }
+
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -131,6 +149,8 @@ mod tests {
     use crate::Attachment;
     use crate::common::{sendgrid_headers, sendgrid_key};
 
+    const NOW: i64 = 1_770_920_772;
+
     fn signed(key: &EcdsaKeyPair, timestamp: &str, body: &[u8]) -> Webhook {
         let mut headers = HeaderMap::new();
         for (name, value) in sendgrid_headers(key, timestamp, body) {
@@ -148,7 +168,13 @@ mod tests {
     fn a_body_signed_by_the_policys_key_is_accepted() {
         let (key, public) = sendgrid_key();
 
-        verify(&public, &signed(&key, "1770920772", b"--xYzZY\r\n...")).unwrap();
+        verify(
+            &public,
+            &signed(&key, "1770920772", b"--xYzZY\r\n..."),
+            NOW,
+            60,
+        )
+        .unwrap();
     }
 
     #[test]
@@ -156,24 +182,33 @@ mod tests {
         let (key, public) = sendgrid_key();
         let mut tampered = signed(&key, "1770920772", b"--xYzZY\r\n...");
         tampered.body = b"--xYzZY\r\n!!!".to_vec().into();
-        assert_eq!(verify(&public, &tampered).unwrap_err().status(), 403);
+        assert_eq!(
+            verify(&public, &tampered, NOW, 60).unwrap_err().status(),
+            403
+        );
 
         let (_, another) = sendgrid_key();
         let other_key = signed(&key, "1770920772", b"body");
-        assert_eq!(verify(&another, &other_key).unwrap_err().status(), 403);
+        assert_eq!(
+            verify(&another, &other_key, NOW, 60).unwrap_err().status(),
+            403
+        );
 
         let unsigned = Webhook {
             headers: HeaderMap::new(),
             token: None,
             body: b"body".to_vec().into(),
         };
-        assert_eq!(verify(&public, &unsigned).unwrap_err().status(), 403);
+        assert_eq!(
+            verify(&public, &unsigned, NOW, 60).unwrap_err().status(),
+            403
+        );
     }
 
     #[test]
     fn a_key_that_is_not_p256_is_a_misconfiguration() {
         let (key, _) = sendgrid_key();
-        let error = verify("bm90IGEga2V5", &signed(&key, "1", b"body")).unwrap_err();
+        let error = verify("bm90IGEga2V5", &signed(&key, "1", b"body"), NOW, 60).unwrap_err();
 
         assert_eq!(error.status(), 500);
     }

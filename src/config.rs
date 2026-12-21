@@ -22,9 +22,17 @@ pub struct MailboxConfig {
     /// The HTTP webhook signing key, from Mailgun's API Security settings.
     #[env("MAILBOX_MAILGUN_SIGNING_KEY", "MAILGUN_WEBHOOK_SIGNING_KEY")]
     pub mailgun_signing_key: Option<String>,
+    /// How many seconds from now a Mailgun post may have been signed, a day by default. Mailgun
+    /// retries a failed post for eight hours.
+    #[env("MAILBOX_MAILGUN_TOLERANCE", default = 86400)]
+    pub mailgun_tolerance: u64,
     /// The public key of a SendGrid Inbound Parse security policy, in base64.
     #[env("MAILBOX_SENDGRID_VERIFICATION_KEY")]
     pub sendgrid_verification_key: Option<String>,
+    /// How many seconds from now a SendGrid post may have been signed, three days by default.
+    /// SendGrid retries a failed post for three days.
+    #[env("MAILBOX_SENDGRID_TOLERANCE", default = 259200)]
+    pub sendgrid_tolerance: u64,
     /// The ARNs of the SNS topics that SES receipt rules publish to. Signed messages from other
     /// topics are refused, because anyone can make SNS sign a message.
     #[env("MAILBOX_SES_TOPIC_ARN", separator = ",")]
@@ -67,7 +75,9 @@ impl fmt::Debug for MailboxConfig {
             .field("http_password", &secret(&self.http_password))
             .field("http_token", &secret(&self.http_token))
             .field("mailgun_signing_key", &secret(&self.mailgun_signing_key))
+            .field("mailgun_tolerance", &self.mailgun_tolerance)
             .field("sendgrid_verification_key", &self.sendgrid_verification_key)
+            .field("sendgrid_tolerance", &self.sendgrid_tolerance)
             .field("ses_topic_arns", &self.ses_topic_arns)
             .field("ses_tolerance", &self.ses_tolerance)
             .field("ses_disk", &self.ses_disk)
@@ -106,7 +116,14 @@ mod tests {
         assert_eq!(config.path, "/laravel-mailbox");
         assert_eq!(config.mailgun_signing_key.as_deref(), Some("key-mailgun"));
         assert_eq!(config.ses_topic_arns.len(), 2);
-        assert_eq!(config.ses_tolerance, 3600);
+        assert_eq!(
+            (
+                config.mailgun_tolerance,
+                config.sendgrid_tolerance,
+                config.ses_tolerance
+            ),
+            (86400, 259200, 3600)
+        );
         assert_eq!(config.resend_api_key.as_deref(), Some("re_123"));
         assert_eq!(config.http_token, None);
 

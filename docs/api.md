@@ -82,7 +82,9 @@ A pattern that names a parameter twice, such as `{id}-{id}`, panics when its rou
 | `MAILBOX_HTTP_USERNAME`, `MAILBOX_HTTP_PASSWORD` | `http_username`, `http_password` | none | Basic auth for Postmark and SendGrid |
 | `MAILBOX_HTTP_TOKEN` | `http_token` | none | The URL's last segment for Postmark and SendGrid |
 | `MAILBOX_MAILGUN_SIGNING_KEY`, `MAILGUN_WEBHOOK_SIGNING_KEY` | `mailgun_signing_key` | none | Mailgun |
+| `MAILBOX_MAILGUN_TOLERANCE` | `mailgun_tolerance` | `86400` | How many seconds from now a Mailgun post may have been signed |
 | `MAILBOX_SENDGRID_VERIFICATION_KEY` | `sendgrid_verification_key` | none | SendGrid's security policy public key, in base64 |
+| `MAILBOX_SENDGRID_TOLERANCE` | `sendgrid_tolerance` | `259200` | How many seconds from now a SendGrid post may have been signed |
 | `MAILBOX_SES_TOPIC_ARN` | `ses_topic_arns` | none | The SNS topics SES publishes to, comma-separated |
 | `MAILBOX_SES_TOLERANCE` | `ses_tolerance` | `3600` | How many seconds from now an SNS message may have been sent |
 | `MAILBOX_SES_DISK` | `ses_disk` | none | The disk on the bucket of an SES S3 action |
@@ -102,10 +104,10 @@ A pattern that names a parameter twice, such as `{id}-{id}`, panics when its rou
 
 | Driver | A request is accepted when |
 | --- | --- |
-| `mailgun` | Its HMAC-SHA256 signature of `timestamp` and `token` matches the signing key |
+| `mailgun` | Its HMAC-SHA256 signature of `timestamp` and `token` matches the signing key, and `timestamp` is within `MAILBOX_MAILGUN_TOLERANCE` seconds of now |
 | `postmark` | Its basic auth credentials, its URL's token, or both, whichever are set, match |
 | `ses` | Its SNS signature, version 1 (SHA-1) or 2 (SHA-256), checks out against the certificate at `SigningCertURL`, an `https` URL on an `sns.<region>.amazonaws.com` host, its topic is in `MAILBOX_SES_TOPIC_ARN`, and its `Timestamp` is within `MAILBOX_SES_TOLERANCE` seconds of now. A subscription is confirmed by visiting its `SubscribeURL`, and SES's other notifications are ignored. The receipt's verdicts fill `verdicts`, and the notification's `mail.messageId` fills `ses_message_id` |
-| `sendgrid` | Its ECDSA signature of the `X-Twilio-Email-Event-Webhook-Timestamp` header and the body checks out, and its credentials or token match, whichever are set |
+| `sendgrid` | Its ECDSA signature of the `X-Twilio-Email-Event-Webhook-Timestamp` header and the body checks out, with the timestamp within `MAILBOX_SENDGRID_TOLERANCE` seconds of now, and its credentials or token match, whichever are set |
 | `resend` | Its Svix signature matches and was made within five minutes of now. Events other than `email.received` are ignored |
 | `local` | `APP_ENV` is `local` |
 
@@ -116,7 +118,7 @@ A pattern that names a parameter twice, such as `{id}-{id}`, panics when its rou
 | `200 OK` | The email was routed, or the request needed no routing, such as an SNS subscription confirmation |
 | `400` | The payload isn't what the provider sends |
 | `401` | Postmark's or SendGrid's basic auth credentials are wrong or missing |
-| `403` | The signature or the URL's token is wrong or missing, or an SNS message was sent outside `MAILBOX_SES_TOLERANCE`. Nothing in the request is processed |
+| `403` | The signature or the URL's token is wrong or missing, or a signed post was signed outside its driver's tolerance. Nothing in the request is processed |
 | `404` | The provider's secret isn't set, which the log names, or the driver is unknown, or `local` outside `APP_ENV=local` |
 | `413` | The body is larger than 64 MB |
 | `5xx` | A handler failed. The provider sends the email again later |

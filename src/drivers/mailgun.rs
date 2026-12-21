@@ -23,6 +23,19 @@ pub(crate) async fn receive(
     if !signed(key, &form) {
         return Err(rejected("mailgun", "the signature doesn't match"));
     }
+    // The signature covers only the timestamp and the token, so a kept one would sign any body.
+    let signed_at: i64 = form
+        .field("timestamp")
+        .and_then(|timestamp| timestamp.parse().ok())
+        .ok_or_else(|| rejected("mailgun", "the timestamp isn't a number"))?;
+    if (laravel::now().timestamp().as_second() - signed_at).unsigned_abs()
+        > config.mailgun_tolerance
+    {
+        return Err(rejected(
+            "mailgun",
+            "the post was signed more than MAILBOX_MAILGUN_TOLERANCE seconds from now",
+        ));
+    }
 
     let mut email = match form.field("body-mime") {
         Some(mime) => webhook::mime(mime.as_bytes())?,
@@ -42,9 +55,6 @@ pub(crate) async fn receive(
 }
 
 /// Whether `signature` is the HMAC-SHA256 of `timestamp` and `token`, keyed with the signing key.
-///
-/// The timestamp isn't checked against the clock: Mailgun asks for leniency, and a refused post
-/// would be retried for only eight hours before the email is lost.
 fn signed(key: &str, form: &Form) -> bool {
     let (Some(timestamp), Some(token), Some(signature)) = (
         form.field("timestamp"),

@@ -24,6 +24,13 @@ use common::*;
 const EMAIL: &str = include_str!("fixtures/email.eml");
 const POSTMARK: &str = include_str!("fixtures/postmark.json");
 const NOW: i64 = 1_800_000_000;
+/// When the test Mailgun and SendGrid posts were signed.
+const SIGNED_AT: &str = "1770920772";
+
+/// `seconds` after the test Mailgun and SendGrid posts were signed.
+fn signed_at(seconds: i64) -> Timestamp {
+    Timestamp::from_second(SIGNED_AT.parse::<i64>().unwrap() + seconds).unwrap()
+}
 
 /// The emails the mailbox's handlers received, with the route and the parameter each took.
 #[derive(Default)]
@@ -109,9 +116,9 @@ fn multipart(fields: &[(&str, &str)], files: &[(&str, &str, &str, &[u8])]) -> (S
 
 fn mailgun_fields(token: &str) -> Vec<(&'static str, String)> {
     vec![
-        ("timestamp", "1770920772".to_owned()),
+        ("timestamp", SIGNED_AT.to_owned()),
         ("token", token.to_owned()),
-        ("signature", mailgun_signature("1770920772", token)),
+        ("signature", mailgun_signature(SIGNED_AT, token)),
         ("recipient", "orders@shop.example".to_owned()),
         ("sender", "ada@example.com".to_owned()),
         ("subject", "Order 1042: café receipt".to_owned()),
@@ -123,6 +130,7 @@ async fn mailgun_forwards_a_signed_raw_message() {
     with_app(
         &[("MAILBOX_MAILGUN_SIGNING_KEY", MAILGUN_KEY)],
         async |app| {
+            app.travel_to(signed_at(0));
             let mut fields = mailgun_fields("mailgun-test-token-of-fifty-characters-0000000001");
             fields.push(("body-mime", EMAIL.to_owned()));
 
@@ -147,6 +155,7 @@ async fn mailgun_forwards_the_parts_it_parsed_with_their_files() {
     with_app(
         &[("MAILBOX_MAILGUN_SIGNING_KEY", MAILGUN_KEY)],
         async |app| {
+            app.travel_to(signed_at(0));
             let headers = json!([
                 ["From", "Ada Lovelace <ada@example.com>"],
                 ["To", "Orders <orders@shop.example>"],
@@ -225,6 +234,49 @@ async fn mailgun_refuses_a_post_signed_with_another_key() {
             assert!(inbox(app).await.is_empty());
         },
     )
+    .await;
+}
+
+#[laravel::test]
+async fn mailgun_refuses_a_post_signed_outside_its_tolerance() {
+    let mut fields = mailgun_fields("mailgun-test-token-of-fifty-characters-0000000003");
+    fields.push(("body-mime", EMAIL.to_owned()));
+
+    with_app(
+        &[("MAILBOX_MAILGUN_SIGNING_KEY", MAILGUN_KEY)],
+        async |app| {
+            // Mailgun retries a failed post for eight hours, and a day is allowed.
+            app.travel_to(signed_at(86400));
+            app.post("/laravel-mailbox/mailgun/mime")
+                .form(&fields)
+                .await
+                .assert_ok();
+            assert_received_fixture(app).await;
+
+            // Anyone who kept the post could send it again, as often as they like.
+            for seconds in [86401, -86401] {
+                app.travel_to(signed_at(seconds));
+                app.post("/laravel-mailbox/mailgun/mime")
+                    .form(&fields)
+                    .await
+                    .assert_status(403);
+            }
+            assert!(inbox(app).await.is_empty());
+        },
+    )
+    .await;
+
+    let envs = [
+        ("MAILBOX_MAILGUN_SIGNING_KEY", MAILGUN_KEY),
+        ("MAILBOX_MAILGUN_TOLERANCE", "60"),
+    ];
+    with_app(&envs, async |app| {
+        app.travel_to(signed_at(61));
+        app.post("/laravel-mailbox/mailgun/mime")
+            .form(&fields)
+            .await
+            .assert_status(403);
+    })
     .await;
 }
 
@@ -319,6 +371,7 @@ async fn sendgrid_posts_a_signed_raw_message() {
     with_app(
         &[("MAILBOX_SENDGRID_VERIFICATION_KEY", &public)],
         async |app| {
+            app.travel_to(signed_at(0));
             let (content_type, body) = multipart(
                 &[
                     ("email", EMAIL),
@@ -344,7 +397,7 @@ async fn sendgrid_posts_a_signed_raw_message() {
                 request.body(body).await
             };
 
-            post(sendgrid_headers(&key, "1770920772", &body), body.clone())
+            post(sendgrid_headers(&key, SIGNED_AT, &body), body.clone())
                 .await
                 .assert_ok();
             let email = assert_received_fixture(app).await;
@@ -352,16 +405,60 @@ async fn sendgrid_posts_a_signed_raw_message() {
 
             let mut tampered = body.clone();
             tampered.extend(b"\r\n");
-            post(sendgrid_headers(&key, "1770920772", &body), tampered)
+            post(sendgrid_headers(&key, SIGNED_AT, &body), tampered)
                 .await
                 .assert_status(403);
             let (another, _) = sendgrid_key();
-            post(sendgrid_headers(&another, "1770920772", &body), body)
+            post(sendgrid_headers(&another, SIGNED_AT, &body), body)
                 .await
                 .assert_status(403);
             assert!(inbox(app).await.is_empty());
         },
     )
+    .await;
+}
+
+#[laravel::test]
+async fn sendgrid_refuses_a_post_signed_outside_its_tolerance() {
+    let (key, public) = sendgrid_key();
+    let (content_type, body) = multipart(&[("email", EMAIL)], &[]);
+    let headers = sendgrid_headers(&key, SIGNED_AT, &body);
+    let post = async |app: &Application| {
+        let mut request = app
+            .post("/laravel-mailbox/sendgrid")
+            .header("content-type", &content_type);
+        for (name, value) in &headers {
+            request = request.header(name, value);
+        }
+        request.body(body.clone()).await
+    };
+
+    with_app(
+        &[("MAILBOX_SENDGRID_VERIFICATION_KEY", &public)],
+        async |app| {
+            // SendGrid retries a failed post for three days, and three days are allowed.
+            app.travel_to(signed_at(259200));
+            post(app).await.assert_ok();
+            assert_received_fixture(app).await;
+
+            // Anyone who kept the post could send it again, as often as they like.
+            for seconds in [259201, -259201] {
+                app.travel_to(signed_at(seconds));
+                post(app).await.assert_status(403);
+            }
+            assert!(inbox(app).await.is_empty());
+        },
+    )
+    .await;
+
+    let envs = [
+        ("MAILBOX_SENDGRID_VERIFICATION_KEY", public.as_str()),
+        ("MAILBOX_SENDGRID_TOLERANCE", "60"),
+    ];
+    with_app(&envs, async |app| {
+        app.travel_to(signed_at(61));
+        post(app).await.assert_status(403);
+    })
     .await;
 }
 
