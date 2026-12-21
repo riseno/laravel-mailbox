@@ -16,7 +16,7 @@ use laravel::storage;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use laravel_mailbox::{InboundEmail, Mailbox, MailboxServiceProvider, Params};
+use laravel_mailbox::{InboundEmail, Mailbox, MailboxServiceProvider, Params, Verdict, Verdicts};
 use serde_json::{Value, json};
 
 use common::*;
@@ -557,6 +557,99 @@ async fn ses_reads_an_s3_actions_message_from_its_disk() {
         .await
         .assert_ok();
         assert_received_fixture(app).await;
+    })
+    .await;
+}
+
+/// The application's own config section: the domain its families' addresses are on.
+struct Families {
+    domain: String,
+}
+
+/// An application whose route is on the domain in its config, as `{slug}@housebell.app`.
+fn families(envs: &[(&str, &str)]) -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_envs(envs.iter().copied())
+        .with_config(|config, env| {
+            config.set(Families {
+                domain: env.get("FAMILIES_DOMAIN").unwrap_or_default(),
+            });
+        })
+        .with_providers(|providers| {
+            providers.add(MailboxServiceProvider::with_config(|mailbox, config| {
+                let domain = &config.section::<Families>().domain;
+                mailbox.to(
+                    &format!("{{slug}}@{domain}"),
+                    async |email: InboundEmail,
+                           Params(slug): Params<String>,
+                           inbox: Inject<Inbox>| {
+                        inbox.0.lock().unwrap().push(("family", slug, email));
+                    },
+                );
+            }));
+        })
+        .with_services(|app| {
+            app.instance(Inbox::default());
+        })
+        .create()
+}
+
+#[laravel::test]
+async fn ses_routes_a_forwarded_email_by_its_envelope_with_the_receipts_verdicts() {
+    const FORWARDED: &str = include_str!("fixtures/forwarded.eml");
+    let app = families(&[
+        ("MAILBOX_SES_TOPIC_ARN", SNS_TOPIC),
+        ("APP_ENV", "local"),
+        ("FAMILIES_DOMAIN", "housebell.app"),
+    ]);
+    app.scope(async || {
+        let _http = fake_sns();
+        let mut received: Value =
+            serde_json::from_str(include_str!("fixtures/ses-received.json")).unwrap();
+        received["content"] = json!(STANDARD.encode(FORWARDED));
+
+        post_sns(
+            &app,
+            &sns_sign(sns_notification(&received.to_string()), "2"),
+        )
+        .await
+        .assert_ok();
+
+        // Gmail forwarded the Smiths' copy. Its headers name the Joneses, and the envelope the
+        // Smiths.
+        let mut routed = inbox(&app).await;
+        assert_eq!(routed.len(), 1, "{routed:?}");
+        let (route, slug, email) = routed.remove(0);
+        assert_eq!((route, slug.as_str()), ("family", "smith"));
+        assert_eq!(email.to[0].email, "jones@housebell.app");
+        assert_eq!(
+            email.verdicts,
+            Some(Verdicts {
+                spam: Some(Verdict::Pass),
+                virus: Some(Verdict::Pass),
+                spf: Some(Verdict::Pass),
+                dkim: Some(Verdict::Pass),
+                dmarc: Some(Verdict::Pass),
+                dmarc_policy: None,
+            })
+        );
+        assert!(email.passes_spam_check() && email.passes_virus_check());
+        assert!(email.passes_dmarc_check());
+
+        // Without the signed receipt, SES's headers in the message give no verdicts, and without
+        // an envelope the `To` address is the one left to match.
+        app.post("/laravel-mailbox/local")
+            .body(FORWARDED)
+            .await
+            .assert_ok();
+        let (_, slug, email) = inbox(&app).await.remove(0);
+        assert_eq!(email.header("X-SES-Spam-Verdict"), Some("PASS"));
+        assert_eq!(
+            (email.verdicts.as_ref(), email.passes_spam_check()),
+            (None, false)
+        );
+        assert_eq!(slug, "jones");
     })
     .await;
 }

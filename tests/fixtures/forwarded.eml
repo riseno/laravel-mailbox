@@ -1,0 +1,33 @@
+Return-Path: <parent+caf_=smith=housebell.app@gmail.com>
+Received: from mail-sor-f41.google.com (mail-sor-f41.google.com [209.85.220.41])
+ by inbound-smtp.us-east-1.amazonaws.com with SMTP id 4kq1v3l2c8d0qg6m0t9fh1i5o2s7u8r3e6abcdg1
+ for smith@housebell.app;
+ Tue, 08 Dec 2026 12:00:01 +0000 (UTC)
+X-SES-Spam-Verdict: PASS
+X-SES-Virus-Verdict: PASS
+Received-SPF: pass (spfCheck: domain of gmail.com designates 209.85.220.41 as permitted sender) client-ip=209.85.220.41; envelope-from=parent+caf_=smith=housebell.app@gmail.com; helo=mail-sor-f41.google.com;
+Authentication-Results: amazonses.com;
+ spf=pass (spfCheck: domain of gmail.com designates 209.85.220.41 as permitted sender) client-ip=209.85.220.41; envelope-from=parent+caf_=smith=housebell.app@gmail.com; helo=mail-sor-f41.google.com;
+ dkim=pass header.i=@school.example;
+ dmarc=pass header.from=school.example;
+X-SES-RECEIPT: AEFBQUFBQUFBQUFFVGVzdE9ubHlSZWNlaXB0
+Received: by mail-sor-f41.google.com with SMTP id a640c23a62f3a-4b7f0e6d1c2so1234567a12.3
+ for <smith@housebell.app>; Tue, 08 Dec 2026 04:00:00 -0800 (PST)
+X-Forwarded-To: smith@housebell.app
+X-Forwarded-For: parent@gmail.com smith@housebell.app
+Delivered-To: parent@gmail.com
+Received: from mail.school.example (mail.school.example. [203.0.113.25])
+ by mx.google.com with ESMTPS id 5b1f17b1804b1-47a8b2c3d4esi1234567f9.88
+ for <parent@gmail.com>; Tue, 08 Dec 2026 03:59:58 -0800 (PST)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=school.example; s=mail;
+ h=from:to:subject:date:message-id:mime-version; bh=dGVzdC1vbmx5LWJvZHktaGFzaA==;
+ b=dGVzdC1vbmx5LXNpZ25hdHVyZQ==
+From: Ms Taylor <office@school.example>
+To: Jones Family <jones@housebell.app>, parent@gmail.com
+Subject: Class 3B trip on Friday
+Date: Tue, 08 Dec 2026 11:59:57 +0000
+Message-ID: <trip-3b-20261211@school.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+
+Please send a packed lunch on Friday.

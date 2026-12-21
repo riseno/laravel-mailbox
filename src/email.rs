@@ -58,6 +58,45 @@ pub struct InboundEmail {
     /// The message as the provider received it, when the provider sends it.
     #[serde(with = "base64_bytes::option")]
     pub raw: Option<Vec<u8>>,
+    /// The spam, virus and authentication verdicts from Amazon SES's signed notification. Other
+    /// providers give none, and none are read from the message's headers, which a sender can
+    /// write.
+    pub verdicts: Option<Verdicts>,
+}
+
+/// The checks Amazon SES ran on a received email, from its receipt.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Verdicts {
+    pub spam: Option<Verdict>,
+    pub virus: Option<Verdict>,
+    pub spf: Option<Verdict>,
+    pub dkim: Option<Verdict>,
+    pub dmarc: Option<Verdict>,
+    /// What the sender's domain asks for mail that fails DMARC. SES gives it only then.
+    pub dmarc_policy: Option<DmarcPolicy>,
+}
+
+/// One of SES's verdicts, named as SES sends them, such as `PROCESSING_FAILED`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[non_exhaustive]
+pub enum Verdict {
+    Pass,
+    Fail,
+    /// SES couldn't tell, such as SPF's `softfail` or a domain without DMARC.
+    Gray,
+    ProcessingFailed,
+    /// The receipt rule doesn't scan for spam and viruses.
+    Disabled,
+}
+
+/// A domain's DMARC policy, `p=` in its DMARC record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DmarcPolicy {
+    None,
+    Quarantine,
+    Reject,
 }
 
 impl InboundEmail {
@@ -130,6 +169,7 @@ impl InboundEmail {
                 })
                 .collect(),
             raw: None,
+            verdicts: None,
         })
     }
 
@@ -139,6 +179,37 @@ impl InboundEmail {
             .iter()
             .find(|(header, _)| header.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
+    }
+
+    /// Whether SES's spam scan passed the email. It's `false` when SES found spam, couldn't
+    /// tell or didn't scan, and when the provider gives no [`verdicts`](Self::verdicts).
+    pub fn passes_spam_check(&self) -> bool {
+        self.passes(|verdicts| verdicts.spam)
+    }
+
+    /// Whether SES's virus scan passed the email, as [`passes_spam_check`](Self::passes_spam_check).
+    pub fn passes_virus_check(&self) -> bool {
+        self.passes(|verdicts| verdicts.virus)
+    }
+
+    /// Whether the email passed SES's SPF check.
+    pub fn passes_spf_check(&self) -> bool {
+        self.passes(|verdicts| verdicts.spf)
+    }
+
+    /// Whether the email passed SES's DKIM check.
+    pub fn passes_dkim_check(&self) -> bool {
+        self.passes(|verdicts| verdicts.dkim)
+    }
+
+    /// Whether the email passed SES's DMARC check. It's `false` for a domain without DMARC,
+    /// which SES calls `GRAY`.
+    pub fn passes_dmarc_check(&self) -> bool {
+        self.passes(|verdicts| verdicts.dmarc)
+    }
+
+    fn passes(&self, verdict: impl FnOnce(&Verdicts) -> Option<Verdict>) -> bool {
+        self.verdicts.as_ref().and_then(verdict) == Some(Verdict::Pass)
     }
 }
 
@@ -301,13 +372,46 @@ mod tests {
 
     #[test]
     fn emails_survive_a_queued_job() {
-        let email = InboundEmail::from_mime(EMAIL).unwrap();
-        let json = serde_json::to_value(&email).unwrap();
+        let mut email = InboundEmail::from_mime(EMAIL).unwrap();
+        email.verdicts = Some(Verdicts {
+            spam: Some(Verdict::ProcessingFailed),
+            dmarc_policy: Some(DmarcPolicy::Reject),
+            ..Verdicts::default()
+        });
+        let mut json = serde_json::to_value(&email).unwrap();
 
         assert_eq!(
             json["attachments"][1]["content"],
             "JVBERi0xLjQgcmVjZWlwdA=="
         );
-        assert_eq!(serde_json::from_value::<InboundEmail>(json).unwrap(), email);
+        assert_eq!(json["verdicts"]["spam"], "PROCESSING_FAILED");
+        assert_eq!(json["verdicts"]["dmarc_policy"], "reject");
+        assert_eq!(
+            serde_json::from_value::<InboundEmail>(json.clone()).unwrap(),
+            email
+        );
+
+        // A job that 0.3.0 queued has no verdicts.
+        json.as_object_mut().unwrap().remove("verdicts");
+        let queued = serde_json::from_value::<InboundEmail>(json).unwrap();
+        assert_eq!(queued.verdicts, None);
+    }
+
+    #[test]
+    fn only_a_pass_passes_a_check() {
+        let mut email = InboundEmail::default();
+        assert!(!email.passes_spam_check() && !email.passes_dmarc_check());
+
+        email.verdicts = Some(Verdicts {
+            spam: Some(Verdict::Pass),
+            virus: Some(Verdict::Pass),
+            spf: Some(Verdict::Gray),
+            dkim: Some(Verdict::Fail),
+            dmarc: None,
+            dmarc_policy: None,
+        });
+        assert!(email.passes_spam_check() && email.passes_virus_check());
+        assert!(!email.passes_spf_check() && !email.passes_dkim_check());
+        assert!(!email.passes_dmarc_check());
     }
 }

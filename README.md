@@ -22,6 +22,8 @@ laravel-mailbox = "0.3"
 ```rust
 // Register the provider with your routes (src/app.rs)
 providers.add(MailboxServiceProvider::new(mailboxes::routes));
+// ...or with routes that read the config
+providers.add(MailboxServiceProvider::with_config(|mailbox, config| { /* .. */ }));
 
 // Route emails (src/mailboxes.rs)
 mailbox.to("support@example.com", support);
@@ -36,6 +38,7 @@ async fn reply(email: InboundEmail, Params((team, ticket)): Params<(String, u64)
 
 // Read them
 email.header("X-Spam-Score");
+email.passes_spam_check(); // SES's signed verdict
 let InboundEmail { from, to, cc, subject, text, html, attachments, .. } = email;
 InboundEmail::from_mime(raw); // parses a saved message
 
@@ -48,8 +51,11 @@ Each provider posts to `POST /laravel-mailbox/{driver}`, where `driver` is `mail
 ## Contents
 
 - [Route emails](#route-emails)
+- [Routes that read the config](#routes-that-read-the-config)
+- [Forwarded emails](#forwarded-emails)
 - [Write a handler](#write-a-handler)
 - [Read the email](#read-the-email)
+- [SES verdicts](#ses-verdicts)
 - [Connect a provider](#connect-a-provider)
 - [Develop locally](#develop-locally)
 - [Test your mailboxes](#test-your-mailboxes)
@@ -87,7 +93,7 @@ pub fn routes(mailbox: &mut Mailbox) {
 | Method | Matches |
 | --- | --- |
 | `from(pattern, handler)` | The `From` address |
-| `to(pattern, handler)` | A `To` address, or one of the envelope's recipients, such as a `Bcc` address |
+| `to(pattern, handler)` | One of the envelope's recipients, such as a `Bcc` address, then a `To` address, then a `Cc` address |
 | `cc(pattern, handler)` | A `Cc` address |
 | `subject(pattern, handler)` | The subject |
 | `fallback(handler)` | Every email that no route above matched |
@@ -97,6 +103,23 @@ pub fn routes(mailbox: &mut Mailbox) {
 - An email runs every route it matches, in the order you added them, each with the parameters of the first address that matched. When it matches none, the fallbacks run. The catch-alls always run, last.
 - A handler's error stops the routes after it, and the webhook responds with it, so the provider sends the email again.
 - `queued()` runs the handler as a job on your queue, so a slow handler doesn't hold up the webhook. The job carries the whole email, attachments too, so mind your queue's message size: SQS takes 256 KB. Workers find the route by its position, so deploy them with the same routes as the web server.
+
+## Routes that read the config
+
+`MailboxServiceProvider::new` runs your routes when you add the provider, before the config exists. For a pattern built from your config, such as the domain your addresses are on, use `with_config`. Its routes take the final config too, as `with_routing`'s do, and run when the provider registers.
+
+```rust
+providers.add(MailboxServiceProvider::with_config(|mailbox, config| {
+    let domain = &config.section::<Families>().domain;
+    mailbox.to(&format!("{{slug}}@{domain}"), family);
+}));
+```
+
+The provider keeps the routes until it registers, so they're a `Fn + Send + Sync + 'static`.
+
+## Forwarded emails
+
+A `to` route matches the envelope's recipients first, the addresses the provider delivered the email to, and then the `To` and `Cc` headers. A forwarded email keeps the original's headers. When Gmail forwards `parent@gmail.com`'s mail to `smith@example.com`, the email still says `To: parent@gmail.com`, and maybe another of your addresses too, and only the envelope says `smith@example.com`. Every provider reports the envelope. The `local` driver has none, so its emails match their headers.
 
 ## Write a handler
 
@@ -136,6 +159,28 @@ for attachment in &email.attachments {
 ```
 
 Raw messages are parsed with [mail-parser](https://crates.io/crates/mail-parser), including the Chinese, Japanese and Korean character sets, and `InboundEmail::from_mime(bytes)` parses one yourself. The [reference](docs/api.md#the-email) lists every field.
+
+## SES verdicts
+
+Amazon SES checks each email for spam and viruses, and checks its SPF, DKIM and DMARC. The `ses` driver keeps the verdicts from SES's signed notification in `email.verdicts`.
+
+```rust
+use laravel_mailbox::{DmarcPolicy, InboundEmail, Verdict};
+
+async fn family(email: InboundEmail) {
+    if !email.passes_spam_check() || !email.passes_virus_check() {
+        return;
+    }
+    // DMARC failed, and the sender's domain asks for such mail to be rejected.
+    let spoofed = email.verdicts.as_ref().is_some_and(|verdicts| {
+        verdicts.dmarc == Some(Verdict::Fail) && verdicts.dmarc_policy == Some(DmarcPolicy::Reject)
+    });
+}
+```
+
+- `passes_spam_check`, `passes_virus_check`, `passes_spf_check`, `passes_dkim_check` and `passes_dmarc_check` are `true` only for SES's `PASS`. `GRAY`, which means SES couldn't tell, `PROCESSING_FAILED` and `DISABLED` don't pass.
+- The other drivers leave `verdicts` as `None`, so every check is `false`. The verdicts are never read from the message's headers, such as `X-SES-Spam-Verdict`, which a sender can write.
+- A status SES adds later is read as `None` rather than refusing the email.
 
 ## Connect a provider
 

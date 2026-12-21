@@ -17,6 +17,7 @@ Every public item is at the crate root, as `laravel_mailbox::Name`. The [README]
 | Item | What it does |
 | --- | --- |
 | `MailboxServiceProvider::new(routes: impl FnOnce(&mut Mailbox))` | Registers the mailbox routes, and `POST {MAILBOX_PATH}/{driver}/{token?}` outside the `web` group, limited to 64 MB. With `database`, also the `mailbox_inbound_emails` migration and `mailbox:clean`, scheduled daily while `MAILBOX_STORE` is on |
+| `MailboxServiceProvider::with_config(routes: impl Fn(&mut Mailbox, &Config) + Send + Sync + 'static)` | The same, with routes that take the final `laravel::config::Config`. They run when the provider registers, rather than when it's made |
 | `webhook` | The route's handler, for registering it yourself. `driver` is `mailgun`, `postmark`, `ses`, `sendgrid`, `resend` or `local`, and `token` is the URL's last segment |
 | `receive(email: InboundEmail)` | Sends an email through the mailbox, as the webhooks do, and stores it when `MAILBOX_STORE` is on. Returns `laravel::Result<()>` |
 
@@ -25,7 +26,7 @@ Every public item is at the crate root, as `laravel_mailbox::Name`. The [README]
 | Item | What it does |
 | --- | --- |
 | `Mailbox::from(pattern, handler)` | Routes emails whose `From` address matches |
-| `Mailbox::to(pattern, handler)` | Routes emails with a `To` address or an envelope recipient that matches |
+| `Mailbox::to(pattern, handler)` | Routes emails with an envelope recipient, a `To` address or a `Cc` address that matches, tried in that order, so a forwarded email takes the address it was forwarded to |
 | `Mailbox::cc(pattern, handler)` | Routes emails with a `Cc` address that matches |
 | `Mailbox::subject(pattern, handler)` | Routes emails whose subject matches |
 | `Mailbox::fallback(handler)` | Handles the emails no `from`, `to`, `cc` or `subject` route matched |
@@ -54,11 +55,16 @@ A pattern that names a parameter twice, such as `{id}-{id}`, panics when its rou
 | `headers: Vec<(String, String)>` | Every header, in order, unfolded |
 | `attachments: Vec<Attachment>` | The attachments, including inline images |
 | `raw: Option<Vec<u8>>` | The raw MIME message, when the provider sent it |
+| `verdicts: Option<Verdicts>` | SES's verdicts, from its signed notification. `None` for the other drivers, and never read from the headers |
 
 | Item | What it does |
 | --- | --- |
 | `InboundEmail::from_mime(raw)` | Parses a raw MIME message, or returns `None` for bytes that aren't one |
 | `InboundEmail::header(name)` | The first header with that name, whatever its case |
+| `InboundEmail::passes_spam_check()`, `passes_virus_check()`, `passes_spf_check()`, `passes_dkim_check()`, `passes_dmarc_check()` | `true` when SES's verdict is `PASS`, and `false` for any other verdict or none |
+| `Verdicts { spam, virus, spf, dkim, dmarc, dmarc_policy }` | SES's receipt: an `Option<Verdict>` for each check, and an `Option<DmarcPolicy>` that SES gives when DMARC fails |
+| `Verdict` | `Pass`, `Fail`, `Gray`, `ProcessingFailed` or `Disabled`, serialized as SES's `PASS`, `FAIL`, `GRAY`, `PROCESSING_FAILED` and `DISABLED`. It's `#[non_exhaustive]`, and a status SES adds later reads as `None` |
+| `DmarcPolicy` | `None`, `Quarantine` or `Reject`, the sender's `p=`, serialized in lowercase |
 | `Address { name: Option<String>, email: String }` | An address and its display name |
 | `Address::parse_list(header)` | Parses an address list, such as `Ada Lovelace <ada@example.com>, bob@example.com` |
 | `Attachment { name, content_type, content_id, content }` | A file or inline part: the sender's file name, the MIME type, the `Content-ID` without angle brackets, and the bytes, serialized as base64 |
@@ -94,7 +100,7 @@ A pattern that names a parameter twice, such as `{id}-{id}`, panics when its rou
 | --- | --- |
 | `mailgun` | Its HMAC-SHA256 signature of `timestamp` and `token` matches the signing key |
 | `postmark` | Its basic auth credentials, its URL's token, or both, whichever are set, match |
-| `ses` | Its SNS signature, version 1 (SHA-1) or 2 (SHA-256), checks out against the certificate at `SigningCertURL`, an `https` URL on an `sns.<region>.amazonaws.com` host, and its topic is in `MAILBOX_SES_TOPIC_ARN`. A subscription is confirmed by visiting its `SubscribeURL`, and SES's other notifications are ignored |
+| `ses` | Its SNS signature, version 1 (SHA-1) or 2 (SHA-256), checks out against the certificate at `SigningCertURL`, an `https` URL on an `sns.<region>.amazonaws.com` host, and its topic is in `MAILBOX_SES_TOPIC_ARN`. A subscription is confirmed by visiting its `SubscribeURL`, and SES's other notifications are ignored. The receipt's verdicts fill `verdicts` |
 | `sendgrid` | Its ECDSA signature of the `X-Twilio-Email-Event-Webhook-Timestamp` header and the body checks out, and its credentials or token match, whichever are set |
 | `resend` | Its Svix signature matches and was made within five minutes of now. Events other than `email.received` are ignored |
 | `local` | `APP_ENV` is `local` |

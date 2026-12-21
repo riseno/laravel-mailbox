@@ -80,8 +80,10 @@ impl Mailbox {
         self.add(Kind::From, Some(pattern), handler)
     }
 
-    /// Routes emails sent to an address that matches the pattern: a `To` address, or one of the
-    /// envelope's recipients, such as a `Bcc` address.
+    /// Routes emails sent to an address that matches the pattern: one of the envelope's
+    /// recipients, where the provider delivered it, then a `To` address, then a `Cc` address.
+    /// The envelope comes first, so a forwarded email takes the address it was forwarded to,
+    /// rather than an address its headers name.
     pub fn to<H: Handler<A>, A>(&mut self, pattern: &str, handler: H) -> &mut Route {
         self.add(Kind::To, Some(pattern), handler)
     }
@@ -199,7 +201,12 @@ impl Route {
         };
         let subjects = match self.kind {
             Kind::From => addresses(email.from.as_slice()),
-            Kind::To => [addresses(&email.to), email.recipients.clone()].concat(),
+            Kind::To => [
+                email.recipients.clone(),
+                addresses(&email.to),
+                addresses(&email.cc),
+            ]
+            .concat(),
             Kind::Cc => addresses(&email.cc),
             Kind::Subject => email.subject.iter().cloned().collect(),
             Kind::Fallback | Kind::CatchAll => return None,
@@ -317,7 +324,7 @@ mod tests {
                 vec![
                     "from ada".to_owned(),
                     "to".to_owned(),
-                    "to-envelope orders".to_owned(),
+                    "to-envelope hidden".to_owned(),
                     "cc charles,billing".to_owned(),
                     "subject 1042".to_owned(),
                 ]
@@ -334,6 +341,41 @@ mod tests {
         assert_eq!(
             receive(&mailbox, &log, &email()).await,
             (1, vec!["hidden".to_owned()])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_forwarded_email_takes_its_envelope_recipient_then_to_then_cc() {
+        let (mailbox, log) = mailbox(|mailbox, note| {
+            mailbox.to("{slug}@{domain}", note("family").handler());
+        });
+        let address = |email: &str| Address {
+            name: None,
+            email: email.into(),
+        };
+        // Gmail's auto-forward keeps the headers and changes only the envelope.
+        let mut forwarded = InboundEmail {
+            to: vec![address("parent@gmail.com")],
+            cc: vec![address("grandma@example.org")],
+            recipients: vec!["smith@housebell.app".into()],
+            ..InboundEmail::default()
+        };
+
+        assert_eq!(
+            receive(&mailbox, &log, &forwarded).await,
+            (1, vec!["family smith,housebell.app".to_owned()])
+        );
+
+        forwarded.recipients.clear();
+        assert_eq!(
+            receive(&mailbox, &log, &forwarded).await.1,
+            ["family parent,gmail.com"]
+        );
+
+        forwarded.to.clear();
+        assert_eq!(
+            receive(&mailbox, &log, &forwarded).await.1,
+            ["family grandma,example.org"]
         );
     }
 

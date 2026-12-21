@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `InboundEmail::verdicts`: the `ses` driver keeps the spam, virus, SPF, DKIM and DMARC verdicts and the DMARC policy from SES's signed notification, as `Verdicts`, `Verdict` and `DmarcPolicy`. `passes_spam_check()`, `passes_virus_check()`, `passes_spf_check()`, `passes_dkim_check()` and `passes_dmarc_check()` read them. The other drivers leave `verdicts` as `None`. Jobs that 0.3.0 queued still run, with no verdicts. An exhaustive `InboundEmail { .. }` literal or pattern without `..` needs the new field.
+- `MailboxServiceProvider::with_config(|mailbox, config| ..)`: routes that read the final config, such as `{slug}@` a domain from your own section. `new` is unchanged.
+- **Behaviour change:** a `to` route matches the envelope's recipients first, then the `To` addresses, then the `Cc` addresses. It used to try `To` before the envelope, and never `Cc`. A forwarded email, whose headers still name the original recipient, now takes the address it was forwarded to. A route whose pattern matches both a header address and an envelope recipient gets the envelope recipient's parameters, and a `to` route now also runs for an email whose only matching address is in `Cc`.
+
 ## 0.3.0
 
 - Requires `laravel-rust` 0.4.0. For `laravel-rust` 0.3, stay on 0.2.

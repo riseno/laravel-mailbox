@@ -1,0 +1,45 @@
+{
+  "notificationType": "Received",
+  "mail": {
+    "timestamp": "2026-12-08T12:00:01.204Z",
+    "source": "parent+caf_=smith=housebell.app@gmail.com",
+    "messageId": "4kq1v3l2c8d0qg6m0t9fh1i5o2s7u8r3e6abcdg1",
+    "destination": ["jones@housebell.app", "parent@gmail.com"],
+    "headersTruncated": false,
+    "headers": [
+      { "name": "Return-Path", "value": "<parent+caf_=smith=housebell.app@gmail.com>" },
+      { "name": "X-SES-Spam-Verdict", "value": "PASS" },
+      { "name": "X-SES-Virus-Verdict", "value": "PASS" },
+      { "name": "X-Forwarded-To", "value": "smith@housebell.app" },
+      { "name": "Delivered-To", "value": "parent@gmail.com" },
+      { "name": "From", "value": "Ms Taylor <office@school.example>" },
+      { "name": "To", "value": "Jones Family <jones@housebell.app>, parent@gmail.com" },
+      { "name": "Subject", "value": "Class 3B trip on Friday" },
+      { "name": "Message-ID", "value": "<trip-3b-20261211@school.example>" }
+    ],
+    "commonHeaders": {
+      "returnPath": "parent+caf_=smith=housebell.app@gmail.com",
+      "from": ["Ms Taylor <office@school.example>"],
+      "date": "Tue, 08 Dec 2026 11:59:57 +0000",
+      "to": ["Jones Family <jones@housebell.app>", "parent@gmail.com"],
+      "messageId": "<trip-3b-20261211@school.example>",
+      "subject": "Class 3B trip on Friday"
+    }
+  },
+  "receipt": {
+    "timestamp": "2026-12-08T12:00:01.204Z",
+    "processingTimeMillis": 418,
+    "recipients": ["smith@housebell.app"],
+    "spamVerdict": { "status": "PASS" },
+    "virusVerdict": { "status": "PASS" },
+    "spfVerdict": { "status": "PASS" },
+    "dkimVerdict": { "status": "PASS" },
+    "dmarcVerdict": { "status": "PASS" },
+    "action": {
+      "type": "SNS",
+      "topicArn": "arn:aws:sns:us-east-1:123456789012:inbound",
+      "encoding": "BASE64"
+    }
+  },
+  "content": "the test puts forwarded.eml here, in base64"
+}

@@ -28,7 +28,7 @@ mod storage;
 mod common;
 
 pub use config::MailboxConfig;
-pub use email::{Address, Attachment, InboundEmail};
+pub use email::{Address, Attachment, DmarcPolicy, InboundEmail, Verdict, Verdicts};
 pub use http::webhook::webhook;
 pub use job::HandleEmail;
 pub use provider::MailboxServiceProvider;

@@ -2,10 +2,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use laravel::storage;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use crate::drivers::sns;
 use crate::http::webhook::{self, MAX_BODY, Webhook, not_configured, rejected};
-use crate::{InboundEmail, MailboxConfig};
+use crate::{InboundEmail, MailboxConfig, Verdicts};
 
 /// An SES receipt rule's notification, which SNS signs and posts.
 ///
@@ -49,6 +51,34 @@ struct Receipt {
     #[serde(default)]
     recipients: Vec<String>,
     action: Action,
+    spam_verdict: Option<Value>,
+    virus_verdict: Option<Value>,
+    spf_verdict: Option<Value>,
+    dkim_verdict: Option<Value>,
+    dmarc_verdict: Option<Value>,
+    dmarc_policy: Option<Value>,
+}
+
+impl Receipt {
+    /// The verdicts, each `{ "status": "PASS" }`. A value SES adds later reads as none, rather
+    /// than refusing the email.
+    fn verdicts(&self) -> Verdicts {
+        let status =
+            |verdict: &Option<Value>| known(verdict.as_ref().map(|verdict| &verdict["status"]));
+
+        Verdicts {
+            spam: status(&self.spam_verdict),
+            virus: status(&self.virus_verdict),
+            spf: status(&self.spf_verdict),
+            dkim: status(&self.dkim_verdict),
+            dmarc: status(&self.dmarc_verdict),
+            dmarc_policy: known(self.dmarc_policy.as_ref()),
+        }
+    }
+}
+
+fn known<T: DeserializeOwned>(value: Option<&Value>) -> Option<T> {
+    T::deserialize(value?).ok()
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,6 +105,7 @@ async fn notification(
     else {
         return Ok(None);
     };
+    let verdicts = receipt.verdicts();
 
     let raw = match (notification.content, receipt.action.object_key) {
         (Some(content), _) if receipt.action.encoding.as_deref() == Some("BASE64") => STANDARD
@@ -99,6 +130,7 @@ async fn notification(
     };
     let mut email = webhook::mime(&raw)?;
     email.recipients = receipt.recipients;
+    email.verdicts = Some(verdicts);
 
     Ok(Some(email))
 }
@@ -109,6 +141,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::{DmarcPolicy, Verdict};
 
     const EMAIL: &str = include_str!("../../tests/fixtures/email.eml");
 
@@ -146,6 +179,56 @@ mod tests {
             assert_eq!(email.recipients, ["orders@shop.example"]);
             assert_eq!(email.raw.as_deref(), Some(EMAIL.as_bytes()));
         }
+    }
+
+    #[tokio::test]
+    async fn the_receipts_verdicts_are_kept() {
+        let mut sample: Value = serde_json::from_str(&received(
+            json!({ "type": "SNS", "topicArn": "arn", "encoding": "UTF8" }),
+            Some(EMAIL),
+        ))
+        .unwrap();
+        sample["receipt"]["spamVerdict"] = json!({ "status": "PASS" });
+        sample["receipt"]["virusVerdict"] = json!({ "status": "DISABLED" });
+        sample["receipt"]["spfVerdict"] = json!({ "status": "GRAY" });
+        sample["receipt"]["dkimVerdict"] = json!({ "status": "PROCESSING_FAILED" });
+        sample["receipt"]["dmarcVerdict"] = json!({ "status": "FAIL" });
+        sample["receipt"]["dmarcPolicy"] = json!("quarantine");
+
+        let email = notification(&config(), &sample.to_string())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            email.verdicts,
+            Some(Verdicts {
+                spam: Some(Verdict::Pass),
+                virus: Some(Verdict::Disabled),
+                spf: Some(Verdict::Gray),
+                dkim: Some(Verdict::ProcessingFailed),
+                dmarc: Some(Verdict::Fail),
+                dmarc_policy: Some(DmarcPolicy::Quarantine),
+            })
+        );
+
+        // A status or a policy SES adds later doesn't refuse the email.
+        sample["receipt"]["spamVerdict"] = json!({ "status": "SUSPICIOUS" });
+        sample["receipt"]["dmarcPolicy"] = json!("drop");
+        sample["receipt"]
+            .as_object_mut()
+            .unwrap()
+            .remove("virusVerdict");
+        let verdicts = notification(&config(), &sample.to_string())
+            .await
+            .unwrap()
+            .unwrap()
+            .verdicts
+            .unwrap();
+        assert_eq!(
+            (verdicts.spam, verdicts.virus, verdicts.dmarc_policy),
+            (None, None, None)
+        );
+        assert_eq!(verdicts.dmarc, Some(Verdict::Fail));
     }
 
     #[tokio::test]
