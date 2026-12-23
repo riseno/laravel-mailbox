@@ -9,12 +9,12 @@ Each provider posts the emails it receives to a webhook, in its own format and w
 ## Requirements
 
 - Rust 1.99 or newer
-- `laravel-rust` 0.4.0. For `laravel-rust` 0.3, use `laravel-mailbox = "0.2"`; for 0.2, use `"0.1"`.
+- `laravel-rust` 0.5.0. For `laravel-rust` 0.4, use `laravel-mailbox = "0.4"`; for `laravel-rust` 0.3, use `laravel-mailbox = "0.2"`; for 0.2, use `"0.1"`.
 
 ## Install
 
 ```toml
-laravel-mailbox = "0.4"
+laravel-mailbox = "0.5"
 ```
 
 ## At a glance
@@ -318,7 +318,7 @@ async fn order_emails_are_queued(_app: Application) -> laravel::Result<()> {
 With the `database` feature, the crate keeps each email in a `mailbox_inbound_emails` table, as the PHP package does.
 
 ```toml
-laravel-mailbox = { version = "0.4", features = ["database"] }
+laravel-mailbox = { version = "0.5", features = ["database"] }
 ```
 
 ```ini

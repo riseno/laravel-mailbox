@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+Released on 2026-12-23.
+
+- Supports `laravel-rust` 0.5.0, which it now requires. For `laravel-rust` 0.4, stay on 0.4.
+- No changes to the API: 0.5.0's breaking changes (job dispatch returning an `Option`, `retry_on_lost_connection` removed, new fields on `App`) don't touch this crate. `HandleEmail` is dispatched with the result ignored, as before.
+- Laravel 0.5.0 runs a write outside a transaction again after a dropped connection. The one write here, the `database` feature's insert into `mailbox_inbound_emails`, could then store an email twice if the database committed the row before the connection dropped. The table is an archive and `message_id` isn't unique (a provider's own retry stores the email twice too), so nothing changed. Delete by `mailbox:clean` is safe to repeat.
+
 ## 0.4.0
 
 Released on 2026-12-21.
