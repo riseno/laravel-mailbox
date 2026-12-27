@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+Released on 2026-12-27.
+
+- Supports `laravel-rust` 0.7.0, which it now requires. For `laravel-rust` 0.5, stay on 0.5. There is no release for `laravel-rust` 0.6.
+- No changes to the API: the breaking changes of 0.6.0 and 0.7.0 don't touch this crate.
+
 ## 0.5.0
 
 Released on 2026-12-23.
