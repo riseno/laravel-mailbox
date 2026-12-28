@@ -25,7 +25,7 @@ database = ["laravel/database"]
 [dependencies]
 laravel = { package = "laravel-rust", version = "=0.7.0", default-features = false }
 # `full_encoding` decodes the Chinese, Japanese and Korean character sets too.
-mail-parser = { version = "1.0", features = ["full_encoding"] }
+mail-parser = { version = "1.1.2", features = ["full_encoding"] }
 # The rest are already in laravel-rust's dependency tree. `multer` is the version Laravel parses
 # its own forms with, and `rustls-webpki` reads the certificate that signs Amazon SNS messages.
 base64 = "0.23"

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Security:** requires `mail-parser` 1.1.2 or later. Before 1.0.6, a message with a huge number of header fields or addresses made the parser allocate many times its size. It now keeps at most 65,536 header fields in a message and 1 MiB in one header block.
+
+Upgrading: there are no migrations. An email past those limits, or past mail-parser's 262,144 header values, is still received, without the fields past the limit (`from`, `to` or `subject` among them, if they come that late), and a warning is logged. `raw`, when the provider sends it, still has every field.
+
 ## 0.6.0
 
 Released on 2026-12-27.

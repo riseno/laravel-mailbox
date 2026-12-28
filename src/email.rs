@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use mail_parser::{AddressList, HeaderForm, MessageParser};
+use mail_parser::{AddressList, HeaderForm, MessageParser, PartFlags};
 use serde::{Deserialize, Serialize};
 
 /// An email address, with the display name the message gave it.
@@ -120,6 +120,9 @@ pub enum DmarcPolicy {
 
 impl InboundEmail {
     /// Parses a raw MIME message. Returns `None` for bytes that aren't one.
+    ///
+    /// Header fields past mail-parser's limits (65,536 fields in the message, 1 MiB in one header
+    /// block) are skipped and a warning is logged. [`raw`](Self::raw) still has them.
     pub fn from_mime(raw: impl Into<Vec<u8>>) -> Option<Self> {
         let raw = raw.into();
         let mut email = Self::parse(&raw)?;
@@ -139,6 +142,14 @@ impl InboundEmail {
 
     fn parse(raw: &[u8]) -> Option<Self> {
         let message = MessageParser::new().parse(raw)?;
+        // Kept, as other malformed mail is: refusing it would lose the email at a provider that
+        // doesn't retry.
+        if message
+            .parts()
+            .any(|part| part.flags().contains(PartFlags::HEADER_LIMIT))
+        {
+            tracing::warn!("Skipped an inbound email's headers past the parser's limits");
+        }
         // mail-parser converts HTML to text, and text to HTML, for a message that lacks one.
         let text = message
             .text_body()
@@ -367,6 +378,16 @@ mod tests {
         assert_eq!(email.text.as_deref(), Some("Just text\r\n"));
         assert_eq!(email.html, None);
         assert!(email.attachments.is_empty());
+    }
+
+    #[test]
+    fn a_flood_of_headers_is_cut_at_the_parsers_limit() {
+        let raw = format!("Subject: Hi\r\n{}\r\nbody", "X: y\r\n".repeat(100_000));
+        let email = InboundEmail::from_mime(raw).unwrap();
+
+        assert_eq!(email.headers.len(), 65_536);
+        assert_eq!(email.subject.as_deref(), Some("Hi"));
+        assert_eq!(email.text.as_deref(), Some("body"));
     }
 
     #[test]

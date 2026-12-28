@@ -51,6 +51,10 @@ async fn the_log_names_no_address_subject_or_attachment() {
             .body(EMAIL)
             .await
             .assert_ok();
+        app.post("/laravel-mailbox/local")
+            .body(format!("{}\r\nbody", "X: y\r\n".repeat(100_000)))
+            .await
+            .assert_ok();
     })
     .await;
 
@@ -62,6 +66,7 @@ async fn the_log_names_no_address_subject_or_attachment() {
         log.contains("23ed71e227a61bfe7e90372fdf9bca1d8fb5a54b2911340ee4f0ed77978f5d62"),
         "{log}"
     );
+    assert!(log.contains("past the parser's limits"), "{log}");
     for private in [
         "ada@example.com",
         "Lovelace",
