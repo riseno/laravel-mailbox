@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.1
+
+Released on 2026-12-28.
 
 - **Security:** requires `mail-parser` 1.1.2 or later. Before 1.0.6, a message with a huge number of header fields or addresses made the parser allocate many times its size. It now keeps at most 65,536 header fields in a message and 1 MiB in one header block.
 - **Security:** `Address::parse_list`, which also reads the `from` field Mailgun and SendGrid send beside the headers, and Mailgun's `recipient` field are left unparsed past 1 MiB, the same as a header block's limit. A 35 MB list took over 1 GB of memory.
