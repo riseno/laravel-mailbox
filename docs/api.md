@@ -70,7 +70,7 @@ A pattern that names a parameter twice, such as `{id}-{id}`, panics when its rou
 | `Verdict` | `Pass`, `Fail`, `Gray`, `ProcessingFailed` or `Disabled`, serialized as SES's `PASS`, `FAIL`, `GRAY`, `PROCESSING_FAILED` and `DISABLED`. It's `#[non_exhaustive]`, and a status SES adds later reads as `None`. Cloudflare's `pass` is `Pass`, `fail` and `policy` are `Fail`, `softfail`, `neutral` and `none` are `Gray`, `temperror` and `permerror` are `ProcessingFailed`, and others are `None` |
 | `DmarcPolicy` | `None`, `Quarantine` or `Reject`, the sender's `p=`, serialized in lowercase |
 | `Address { name: Option<String>, email: String }` | An address and its display name |
-| `Address::parse_list(header)` | Parses an address list, such as `Ada Lovelace <ada@example.com>, bob@example.com` |
+| `Address::parse_list(header)` | Parses an address list, such as `Ada Lovelace <ada@example.com>, bob@example.com`. A list over 1 MiB gives none |
 | `Attachment { name, content_type, content_id, content }` | A file or inline part: the sender's file name, the MIME type, the `Content-ID` without angle brackets, and the bytes, serialized as base64 |
 
 ## Configuration

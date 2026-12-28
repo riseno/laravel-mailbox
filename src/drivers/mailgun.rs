@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use ring::hmac;
 
-use crate::email::message_id;
+use crate::email::{message_id, oversized_address_list};
 use crate::http::auth::same;
 use crate::http::webhook::{self, Form, Webhook, hex, not_configured, rejected};
 use crate::{InboundEmail, MailboxConfig};
@@ -43,6 +43,7 @@ pub(crate) async fn receive(
     };
     email.recipients = form
         .field("recipient")
+        .filter(|recipients| !oversized_address_list(recipients))
         .map(|recipients| {
             recipients
                 .split(',')

@@ -3,6 +3,20 @@ use std::borrow::Cow;
 use mail_parser::{AddressList, HeaderForm, MessageParser, PartFlags};
 use serde::{Deserialize, Serialize};
 
+/// The longest address list the crate parses, the same as mail-parser's limit on a header block,
+/// which it doesn't apply to a list parsed on its own.
+const MAX_ADDRESS_LIST: usize = 1 << 20;
+
+/// Whether an address list is past [`MAX_ADDRESS_LIST`], logging that it's left out.
+pub(crate) fn oversized_address_list(list: &str) -> bool {
+    let oversized = list.len() > MAX_ADDRESS_LIST;
+    if oversized {
+        tracing::warn!("Skipped an inbound email's address list over the size limit");
+    }
+
+    oversized
+}
+
 /// An email address, with the display name the message gave it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Address {
@@ -12,7 +26,11 @@ pub struct Address {
 
 impl Address {
     /// Parses a header's address list, such as `Ada Lovelace <ada@example.com>, bob@example.com`.
+    /// A list over 1 MiB gives no addresses, and a warning is logged.
     pub fn parse_list(header: &str) -> Vec<Self> {
+        if oversized_address_list(header) {
+            return Vec::new();
+        }
         let raw = format!(" {header}\r\n");
         let parsed = HeaderForm::Addresses.parse(raw.as_bytes());
         addresses(parsed.value().as_address())
@@ -416,6 +434,17 @@ mod tests {
                     email: "bob@example.com".into(),
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn an_oversized_address_list_is_left_out() {
+        let list = "a@b,".repeat(35 * 1024 * 1024 / 4);
+        assert!(Address::parse_list(&list).is_empty());
+
+        assert_eq!(
+            Address::parse_list(&list[..MAX_ADDRESS_LIST]).len(),
+            MAX_ADDRESS_LIST / 4
         );
     }
 

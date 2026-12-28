@@ -220,6 +220,44 @@ async fn mailgun_forwards_the_parts_it_parsed_with_their_files() {
 }
 
 #[laravel::test]
+async fn mailgun_leaves_out_an_oversized_address_list_and_keeps_the_email() {
+    with_app(
+        &[("MAILBOX_MAILGUN_SIGNING_KEY", MAILGUN_KEY)],
+        async |app| {
+            app.travel_to(signed_at(0));
+            let list = "a@b,".repeat(35 * 1024 * 1024 / 4);
+            let mut fields = mailgun_fields("mailgun-test-token-of-fifty-characters-0000000004");
+            fields.extend([
+                (
+                    "message-headers",
+                    json!([["To", "orders@shop.example"]]).to_string(),
+                ),
+                ("from", list[..2 << 20].to_owned()),
+                ("recipient", list),
+            ]);
+            let fields: Vec<(&str, &str)> = fields
+                .iter()
+                .map(|(name, value)| (*name, value.as_str()))
+                .collect();
+            let (content_type, body) = multipart(&fields, &[]);
+
+            app.post("/laravel-mailbox/mailgun")
+                .header("content-type", content_type)
+                .body(body)
+                .await
+                .assert_ok();
+
+            let inbox = inbox(app).await;
+            let email = &inbox[0].2;
+            assert_eq!(email.to[0].email, "orders@shop.example");
+            assert_eq!(email.from, None);
+            assert!(email.recipients.is_empty());
+        },
+    )
+    .await;
+}
+
+#[laravel::test]
 async fn mailgun_refuses_a_post_signed_with_another_key() {
     with_app(
         &[("MAILBOX_MAILGUN_SIGNING_KEY", "key-another")],
